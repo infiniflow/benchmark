@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "baselines": {
+    "ragflow": {
+      "repo": "https://github.com/infiniflow/ragflow",
+      "commit": "7505466f705b77d18ec2488adee1dd67ae1ae059",
+      "version": "v1.0.0-559-g7505466f7",
+      "merged_pr": 23658,
+      "merged_pr_url": "https://github.com/infiniflow/ragflow/pull/23658",
+      "main_merge_commit": "e33e5bb4b149ebd2b8d4a9e8a6bbae6369d74207",
+      "server_prompt_refs": {
+        "extractor": "internal/service/memory_extractor.go",
+        "consolidation": "internal/service/memory_consolidation_prompt.go",
+        "retrieval": "internal/service/memory_retrieval.go",
+        "answer": "internal/service/memory_answer.go"
+      }
+    },
+    "amb": {
+      "repo": "https://github.com/hindsightai/agent-memory-benchmark",
+      "commit": "7ac44ddfbbcafffab39af736cc91b40be33dc17c",
+      "beam_judge_file": "src/memory_bench/dataset/beam.py"
+    }
+  },
+  "suites": [
+    "suites/memory/beam.yaml"
+  ],
+  "profiles": [
+    "profiles/ragflow/memory/beam-100k-facts.yaml"
+  ],
+  "external_references": [
+    "results/external/memory/beam.json"
+  ]
+}

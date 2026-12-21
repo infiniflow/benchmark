@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "track": "memory",
+  "dataset": "beam",
+  "splits": {
+    "100k": [
+      {
+        "id": "hindsight-amb-single-query",
+        "system": "Hindsight",
+        "mode": "single-query",
+        "score": 0.7336577408538804,
+        "questions": 400,
+        "answer_model": "gemini-3.1-pro-preview",
+        "judge_model": "gemini-2.5-flash-lite",
+        "avg_retrieve_time_ms": 6379.4,
+        "avg_context_tokens": 17654.6,
+        "canonical_questions_sha256": "5dc15361d1214a5beb9a0f3eed813b13eb31879c632703c1d6ecf28e668e6e6b",
+        "source_label": "AMB @9905feb",
+        "source_url": "https://github.com/hindsightai/agent-memory-benchmark/blob/9905feb48f7f0a820629ac06a88b75ecfef77b7f/outputs/beam/hindsight/single-query/100k.json.gz",
+        "by_category": {
+          "abstention": 0.975,
+          "contradiction_resolution": 0.615625,
+          "event_ordering": 0.804746798468857,
+          "information_extraction": 0.6494791666666667,
+          "instruction_following": 0.9125,
+          "knowledge_update": 0.5875,
+          "multi_session_reasoning": 0.4738095238095238,
+          "preference_following": 0.95,
+          "summarization": 0.7929166666666667,
+          "temporal_reasoning": 0.575
+        },
+        "note": "Pulled from hindsightai/agent-memory-benchmark@9905feb (same 400 BEAM-100K questions; different answer/judge models and scoring setup)."
+      },
+      {
+        "id": "honcho-published",
+        "system": "Honcho",
+        "mode": null,
+        "score": 0.63,
+        "questions": null,
+        "answer_model": null,
+        "judge_model": null,
+        "avg_retrieve_time_ms": null,
+        "avg_context_tokens": null,
+        "canonical_questions_sha256": null,
+        "source_label": "Honcho",
+        "source_url": "https://evals.honcho.dev/",
+        "note": "Published by Honcho with its own evaluation setup."
+      },
+      {
+        "id": "beam-paper-light-llama4",
+        "system": "LIGHT (Llama-4-Maverick)",
+        "mode": null,
+        "score": 0.358,
+        "questions": 400,
+        "answer_model": "Llama-4-Maverick",
+        "judge_model": null,
+        "avg_retrieve_time_ms": null,
+        "avg_context_tokens": null,
+        "canonical_questions_sha256": null,
+        "source_label": "BEAM Paper",
+        "source_url": "https://arxiv.org/abs/2510.27246",
+        "note": "Reported in the BEAM paper (arXiv:2510.27246)."
+      },
+      {
+        "id": "beam-paper-rag-llama4",
+        "system": "RAG (Llama-4-Maverick)",
+        "mode": null,
+        "score": 0.323,
+        "questions": 400,
+        "answer_model": "Llama-4-Maverick",
+        "judge_model": null,
+        "avg_retrieve_time_ms": null,
+        "avg_context_tokens": null,
+        "canonical_questions_sha256": null,
+        "source_label": "BEAM Paper",
+        "source_url": "https://arxiv.org/abs/2510.27246",
+        "note": "Reported in the BEAM paper (arXiv:2510.27246)."
+      }
+    ]
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Benchmark Run Manifest",
+  "type": "object",
+  "$defs": {
+    "completionStage": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "object",
+          "properties": {
+            "canonical_model": { "type": ["string", "null"] },
+            "model_version": { "type": ["string", "null"], "minLength": 1 },
+            "model_snapshot": { "type": ["string", "null"] }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "created_at",
+    "track",
+    "dataset",
+    "split",
+    "system",
+    "mode",
+    "run_kind",
+    "status",
+    "publish_to_leaderboard",
+    "suite_ref",
+    "profile_ref",
+    "dataset_info",
+    "code_baselines",
+    "pipeline"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "run_id": { "type": "string", "pattern": "^[0-9]{8}(T[0-9]{6}Z)?-[a-z0-9-]+$" },
+    "created_at": { "type": "string", "minLength": 10 },
+    "track": { "type": "string", "enum": ["memory", "retrieval", "rag", "agentic", "components"] },
+    "dataset": { "type": "string", "minLength": 1 },
+    "split": { "type": "string", "minLength": 1 },
+    "system": { "type": "string", "minLength": 1 },
+    "mode": { "type": "string", "minLength": 1 },
+    "run_kind": { "type": "string", "enum": ["official", "ablation", "diagnostic", "rejudge"] },
+    "status": { "type": "string", "enum": ["complete", "partial", "stopped", "retracted"] },
+    "publish_to_leaderboard": { "type": "boolean" },
+    "retraction_reason": { "type": ["string", "null"] },
+    "parent_run_id": { "type": ["string", "null"] },
+    "changed_vars": { "type": "array", "items": { "type": "string" } },
+    "suite_ref": { "type": "string", "minLength": 1 },
+    "profile_ref": { "type": "string", "minLength": 1 },
+    "questions_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "dataset_info": {
+      "type": "object",
+      "required": ["split", "categories", "question_count", "canonical_questions_sha256"],
+      "properties": {
+        "split": { "type": "string" },
+        "categories": { "type": ["string", "array"] },
+        "conversation_ids": { "type": "array", "items": { "type": "string" } },
+        "question_count": { "type": "integer", "minimum": 1 },
+        "source_dataset_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "canonical_questions_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "code_baselines": {
+      "type": "object",
+      "required": ["ragflow", "evaluator"],
+      "properties": {
+        "ragflow": {
+          "type": "object",
+          "required": ["repo", "commit"],
+          "properties": {
+            "repo": { "type": "string" },
+            "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            "version": { "type": ["string", "null"] },
+            "merged_pr": { "type": ["integer", "null"] },
+            "main_merge_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" }
+          }
+        },
+        "evaluator": {
+          "type": "object",
+          "required": ["name", "repo", "commit"],
+          "properties": {
+            "name": { "type": "string" },
+            "repo": { "type": "string" },
+            "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+          }
+        }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "required": ["retrieve", "judge"],
+      "properties": {
+        "ingest": { "type": ["object", "null"] },
+        "retrieve": { "type": "object" },
+        "answer": { "anyOf": [{ "$ref": "#/$defs/completionStage" }, { "type": "null" }] },
+        "judge": { "$ref": "#/$defs/completionStage" }
+      }
+    }
+  }
+}

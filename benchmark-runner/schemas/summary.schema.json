@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Benchmark Run Summary",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "track",
+    "dataset",
+    "split",
+    "system",
+    "mode",
+    "coverage",
+    "primary_metric",
+    "metrics",
+    "breakdowns",
+    "errors"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "track": { "type": "string" },
+    "dataset": { "type": "string" },
+    "split": { "type": "string" },
+    "system": { "type": "string" },
+    "mode": { "type": "string" },
+    "coverage": {
+      "type": "object",
+      "required": ["planned", "scored"],
+      "properties": {
+        "planned": { "type": "integer", "minimum": 1 },
+        "scored": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "primary_metric": {
+      "type": "object",
+      "required": ["key", "label", "value", "unit"],
+      "properties": {
+        "key": { "type": "string" },
+        "label": { "type": "string" },
+        "value": { "type": "number" },
+        "unit": { "type": "string" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": { "type": ["number", "null"] }
+    },
+    "distributions": { "type": "object" },
+    "breakdowns": {
+      "type": "object",
+      "properties": {
+        "by_category": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["count", "mean"],
+            "properties": {
+              "count": { "type": "integer", "minimum": 1 },
+              "mean": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "latency": { "type": "object" },
+    "context": { "type": "object" },
+    "tokens": { "type": "object" },
+    "errors": {
+      "type": "object",
+      "required": ["generation", "judge"],
+      "properties": {
+        "generation": { "type": "integer", "minimum": 0 },
+        "judge": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

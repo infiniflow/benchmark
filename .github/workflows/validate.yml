@@ -1,0 +1,28 @@
+name: Validate Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: benchmark-runner
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Run unit and repository integration tests
+        run: uv run pytest -v
+
+      - name: Verify all runs, schemas, hashes, and sanitization
+        run: uv run ragflow-bench verify
