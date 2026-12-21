@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "models": {
+    "deepseek-ai/DeepSeek-V4.1-Flash": {
+      "display_name": "DeepSeek V4.1 Flash",
+      "provider": "DeepSeek",
+      "role": "llm",
+      "open_weights": true,
+      "completion_includes_reasoning": true,
+      "known_snapshots": [
+        "deepseek-v4-1-flash-261017",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+      ],
+      "notes": "OpenAI-compatible endpoint reports reasoning_tokens inside completion_tokens."
+    },
+    "Alibaba/text-embedding-v4": {
+      "display_name": "text-embedding-v4",
+      "provider": "Alibaba",
+      "role": "embedding",
+      "open_weights": false,
+      "notes": "DashScope / Tongyi-Qianwen text-embedding-v4."
+    },
+    "Qwen/Qwen3-Reranker": {
+      "display_name": "Qwen3-Rerank",
+      "provider": "Qwen",
+      "role": "reranker",
+      "open_weights": true,
+      "notes": "Cross-encoder reranker invoked by RAGFlow memory retrieval."
+    },
+    "google/gemini-3.1-pro-preview": {
+      "display_name": "Gemini 3.1 Pro Preview",
+      "provider": "Google",
+      "role": "llm",
+      "open_weights": false,
+      "notes": "Referenced in external AMB Hindsight BEAM-100K result."
+    },
+    "google/gemini-2.5-flash-lite": {
+      "display_name": "Gemini 2.5 Flash-Lite",
+      "provider": "Google",
+      "role": "llm",
+      "open_weights": false,
+      "notes": "Referenced as judge LLM in external AMB Hindsight BEAM-100K result."
+    }
+  }
+}

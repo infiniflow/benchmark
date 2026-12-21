@@ -1,0 +1,86 @@
+schema_version: 1
+id: beam
+track: memory
+display_name: BEAM
+description: >-
+  Long-context conversational memory benchmark (100K-10M tokens) probing 10 memory
+  ability categories per conversation with rubric-based evaluation.
+upstream:
+  paper_url: https://arxiv.org/abs/2510.27246
+  dataset_url: https://huggingface.co/datasets/Mohammadta/BEAM
+  evaluator_repo: https://github.com/hindsightai/agent-memory-benchmark
+  evaluator_commit: 7ac44ddfbbcafffab39af736cc91b40be33dc17c
+  evaluator_file: src/memory_bench/dataset/beam.py
+task_type: qa_rubric
+scoring:
+  algorithm: amb_beam_rubric_v1
+  item_values: [0.0, 0.5, 1.0]
+  question_aggregation: mean_of_rubric_items
+  split_aggregation: unweighted_mean_of_questions
+  empty_context_score: 0.0
+  terminal_error_policy: count_in_denominator
+primary_metric:
+  key: rubric_mean
+  label: Rubric Mean
+  unit: ratio
+  higher_is_better: true
+secondary_metrics:
+  - key: fully_correct_rate
+    label: Exact (1.0)
+    unit: ratio
+    higher_is_better: true
+  - key: at_least_half_rate
+    label: Score >= 0.5
+    unit: ratio
+    higher_is_better: true
+  - key: zero_rate
+    label: Zero (0.0)
+    unit: ratio
+    higher_is_better: false
+splits:
+  100k:
+    display_name: 100K
+    hf_parquet_url: https://huggingface.co/datasets/Mohammadta/BEAM/resolve/main/data/100K-00000-of-00001.parquet
+    expected_conversations: 20
+    conversation_ids:
+      - "1"
+      - "2"
+      - "3"
+      - "4"
+      - "5"
+      - "6"
+      - "7"
+      - "8"
+      - "9"
+      - "10"
+      - "11"
+      - "12"
+      - "13"
+      - "14"
+      - "15"
+      - "16"
+      - "17"
+      - "18"
+      - "19"
+      - "20"
+    expected_questions: 400
+    expected_per_category: 40
+    categories:
+      - abstention
+      - contradiction_resolution
+      - event_ordering
+      - information_extraction
+      - instruction_following
+      - knowledge_update
+      - multi_session_reasoning
+      - preference_following
+      - summarization
+      - temporal_reasoning
+    source_dataset_sha256: 9c8640c292692743e07aea795d224b1909ba31c362a6777fc71e3751a62e7853
+    canonical_questions_sha256: 5dc15361d1214a5beb9a0f3eed813b13eb31879c632703c1d6ecf28e668e6e6b
+    canonical_hash_spec: >-
+      SHA-256 of compact UTF-8 JSON (ensure_ascii=False, separators=(",", ":")) of
+      [[query_id, query, gold_answers, rubric], ...] sorted ascending by query_id.
+validation:
+  rubric_step: 0.5
+  require_full_coverage_for_official: true

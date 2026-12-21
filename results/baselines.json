@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "baselines": {
+    "memory/beam/100k/facts": {
+      "run_id": "20261221-ragflow-facts-7505466f7",
+      "run_path": "results/memory/beam/100k/20261221-ragflow-facts-7505466f7",
+      "system": "ragflow",
+      "mode": "facts",
+      "ragflow_repo": "https://github.com/infiniflow/ragflow",
+      "ragflow_commit": "7505466f705b77d18ec2488adee1dd67ae1ae059",
+      "ragflow_version": "v1.0.0-559-g7505466f7",
+      "merged_pr": 23658,
+      "main_merge_commit": "e33e5bb4b149ebd2b8d4a9e8a6bbae6369d74207",
+      "evaluator_commit": "7ac44ddfbbcafffab39af736cc91b40be33dc17c",
+      "updated_at": "2026-12-21"
+    }
+  }
+}

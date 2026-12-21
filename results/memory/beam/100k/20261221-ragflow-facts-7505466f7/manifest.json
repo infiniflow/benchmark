@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "run_id": "20261221-ragflow-facts-7505466f7",
+  "created_at": "2026-12-21T03:23:00Z",
+  "track": "memory",
+  "dataset": "beam",
+  "split": "100k",
+  "system": "ragflow",
+  "mode": "facts",
+  "run_kind": "official",
+  "status": "complete",
+  "publish_to_leaderboard": true,
+  "retraction_reason": null,
+  "parent_run_id": null,
+  "changed_vars": [],
+  "suite_ref": "suites/memory/beam.yaml",
+  "profile_ref": "profiles/ragflow/memory/beam-100k-facts.yaml",
+  "questions_sha256": "9c5aad88bbf4addaa6ec49b9254fbcc1b3490be35b480a0c98f6492ec72df177",
+  "dataset_info": {
+    "split": "100k",
+    "categories": "all",
+    "conversation_ids": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16",
+      "17",
+      "18",
+      "19",
+      "20"
+    ],
+    "question_count": 400,
+    "source_dataset_sha256": "9c8640c292692743e07aea795d224b1909ba31c362a6777fc71e3751a62e7853",
+    "canonical_questions_sha256": "5dc15361d1214a5beb9a0f3eed813b13eb31879c632703c1d6ecf28e668e6e6b"
+  },
+  "code_baselines": {
+    "ragflow": {
+      "repo": "https://github.com/infiniflow/ragflow",
+      "commit": "7505466f705b77d18ec2488adee1dd67ae1ae059",
+      "version": "v1.0.0-559-g7505466f7",
+      "merged_pr": 23658,
+      "main_merge_commit": "e33e5bb4b149ebd2b8d4a9e8a6bbae6369d74207"
+    },
+    "evaluator": {
+      "name": "agent-memory-benchmark",
+      "repo": "https://github.com/hindsightai/agent-memory-benchmark",
+      "commit": "7ac44ddfbbcafffab39af736cc91b40be33dc17c"
+    }
+  },
+  "pipeline": {
+    "ingest": {
+      "strategy": "full_session",
+      "batch_chars": 0,
+      "isolation": "one_memory_per_conversation",
+      "memory_types": [
+        "memory_facts"
+      ],
+      "system_prompt": "Long-term conversational memory storing factual knowledge, timelines, and preferences from user-assistant sessions.",
+      "models": {
+        "extract": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "consolidate": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "embedding": "Alibaba/text-embedding-v4"
+      }
+    },
+    "retrieve": {
+      "endpoint": "GET /api/v1/memories/{id}/facts",
+      "top_n": 60,
+      "fusion": "rrf",
+      "similarity_threshold": 0.2,
+      "keyword_weight": 0.7,
+      "rerank_model": "Qwen/Qwen3-Reranker",
+      "decision_model": null,
+      "context_token_limit": null,
+      "raw_agent_char_limit": null,
+      "query_date_policy": "last_time_anchor_midnight",
+      "token_counter": "cl100k_base"
+    },
+    "answer": {
+      "prompt_path": "prompts/memory/beam/facts-answer-v1.txt",
+      "prompt_sha256": "39948b268b1eecc39174028ba07ef84e504cb22b0d60fde76261de196be3d684",
+      "append_memory_system_prompt": true,
+      "model": {
+        "canonical_model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_version": "1017",
+        "model_snapshot": "deepseek-v4-1-flash-261017",
+        "protocol": "openai-compatible"
+      },
+      "params": {
+        "temperature": 0.0,
+        "thinking": "enabled",
+        "reasoning_effort": "max",
+        "stream": true,
+        "output_max_tokens": null
+      }
+    },
+    "judge": {
+      "evaluator": "amb",
+      "algorithm": "amb_beam_rubric_v1",
+      "model": {
+        "canonical_model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_version": "1017",
+        "model_snapshot": "deepseek-v4-1-flash-261017",
+        "protocol": "openai-compatible"
+      },
+      "params": {
+        "temperature": 0.1,
+        "thinking": "enabled",
+        "reasoning_effort": "max",
+        "stream": false,
+        "output_max_tokens": 8192
+      }
+    }
+  }
+}

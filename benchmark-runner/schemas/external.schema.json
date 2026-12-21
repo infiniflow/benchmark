@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "External Benchmark References",
+  "type": "object",
+  "required": ["schema_version", "track", "dataset", "splits"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "track": { "type": "string" },
+    "dataset": { "type": "string" },
+    "splits": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "system",
+            "score",
+            "source_label",
+            "source_url"
+          ],
+          "properties": {
+            "id": { "type": "string" },
+            "system": { "type": "string" },
+            "mode": { "type": ["string", "null"] },
+            "score": { "type": "number", "minimum": 0, "maximum": 1 },
+            "questions": { "type": ["integer", "null"] },
+            "answer_model": { "type": ["string", "null"] },
+            "judge_model": { "type": ["string", "null"] },
+            "avg_retrieve_time_ms": { "type": ["number", "null"] },
+            "avg_context_tokens": { "type": ["number", "null"] },
+            "canonical_questions_sha256": { "type": ["string", "null"] },
+            "source_label": { "type": "string" },
+            "source_url": { "type": "string" },
+            "by_category": {
+              "type": "object",
+              "additionalProperties": { "type": "number" }
+            },
+            "note": { "type": ["string", "null"] }
+          }
+        }
+      }
+    }
+  }
+}

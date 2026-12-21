@@ -1,0 +1,70 @@
+schema_version: 1
+profile_id: ragflow/memory/beam-100k-facts
+display_name: RAGFlow Memory Facts (BEAM-100K)
+description: >-
+  Full-session memory ingestion with knowledge compilation, hybrid retrieval via
+  GET /api/v1/memories/{id}/facts with Qwen3 reranking, and direct LLM answer
+  generation using the versioned facts answer prompt.
+suite: memory/beam#100k
+system: ragflow
+mode: facts
+pipeline:
+  ingest:
+    strategy: full_session
+    batch_chars: 0
+    isolation: one_memory_per_conversation
+    memory_types:
+      - memory_facts
+    system_prompt: >-
+      Long-term conversational memory storing factual knowledge, timelines, and
+      preferences from user-assistant sessions.
+    models:
+      extract: deepseek-ai/DeepSeek-V4.1-Flash-1214
+      consolidate: deepseek-ai/DeepSeek-V4.1-Flash-1214
+      embedding: Alibaba/text-embedding-v4
+  retrieve:
+    endpoint: GET /api/v1/memories/{id}/facts
+    top_n: 60
+    fusion: rrf
+    similarity_threshold: 0.2
+    keyword_weight: 0.7
+    rerank_model: Qwen/Qwen3-Reranker
+    decision_model: null
+    context_token_limit: null
+    raw_agent_char_limit: null
+    query_date_policy: last_time_anchor_midnight
+    token_counter: cl100k_base
+    extra: {}
+  answer:
+    prompt_path: prompts/memory/beam/facts-answer-v1.txt
+    prompt_sha256: 39948b268b1eecc39174028ba07ef84e504cb22b0d60fde76261de196be3d684
+    append_memory_system_prompt: true
+    model:
+      canonical_model: deepseek-ai/DeepSeek-V4.1-Flash
+      model_version: "1017"
+      protocol: openai-compatible
+      base_url_env: ANSWER_BASE_URL
+      api_key_env: ANSWER_API_KEY
+    params:
+      temperature: 0.0
+      thinking: enabled
+      reasoning_effort: max
+      stream: true
+      output_max_tokens: null
+  judge:
+    evaluator: amb
+    evaluator_repo: https://github.com/hindsightai/agent-memory-benchmark
+    evaluator_commit: 7ac44ddfbbcafffab39af736cc91b40be33dc17c
+    algorithm: amb_beam_rubric_v1
+    model:
+      canonical_model: deepseek-ai/DeepSeek-V4.1-Flash
+      model_version: "1017"
+      protocol: openai-compatible
+      base_url_env: JUDGE_BASE_URL
+      api_key_env: JUDGE_API_KEY
+    params:
+      temperature: 0.1
+      thinking: enabled
+      reasoning_effort: max
+      stream: false
+      output_max_tokens: 8192
