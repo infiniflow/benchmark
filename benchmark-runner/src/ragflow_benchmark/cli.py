@@ -98,7 +98,11 @@ def _cmd_rejudge(args: argparse.Namespace) -> int:
 
 
 def _cmd_run_beam(args: argparse.Namespace) -> int:
-    cfg = resolve_run_beam_config(args)
+    try:
+        cfg = resolve_run_beam_config(args)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     for label, key in (
         ("RAGFLOW_BASE_URL / --ragflow-url", "ragflow_base_url"),
         ("RAGFLOW_API_KEY / --ragflow-api-key", "ragflow_api_key"),
@@ -134,6 +138,10 @@ def _cmd_run_beam(args: argparse.Namespace) -> int:
         output_dir=output_dir,
         run_id=run_id,
         profile_ref=cfg["profile_ref"],
+        profile_ingest_models=cfg["profile_ingest_models"],
+        profile_memory_types=cfg["profile_memory_types"],
+        profile_rerank_model=cfg["profile_rerank_model"],
+        profile_decision_model=cfg["profile_decision_model"],
         ragflow_base_url=cfg["ragflow_base_url"],
         ragflow_api_key=cfg["ragflow_api_key"],
         answer_base_url=cfg["answer_base_url"],
@@ -154,13 +162,17 @@ def _cmd_run_beam(args: argparse.Namespace) -> int:
         max_conversations=args.max_conversations,
         categories=cats,
         limit=args.limit,
+        retrieve_endpoint=cfg["retrieve_endpoint"],
+        retrieve_overrides=cfg["retrieve_overrides"],
+        retrieve_types=cfg["retrieve_types"],
         top_n=cfg["top_n"],
         max_tokens=cfg["max_tokens"],
         raw_agent_chars=cfg["raw_agent_chars"],
         similarity_threshold=cfg["similarity_threshold"],
         keywords_similarity_weight=cfg["keywords_similarity_weight"],
-        extra_query_params=cfg["extra_query_params"],
         batch_chars=cfg["batch_chars"],
+        ingest_temperature=cfg["ingest_temperature"],
+        server_requirements=cfg["server_requirements"],
         answer_temperature=cfg["answer_temperature"],
         answer_stream=cfg["answer_stream"],
         answer_max_tokens=cfg["answer_max_tokens"],
@@ -193,6 +205,7 @@ def _cmd_run_beam(args: argparse.Namespace) -> int:
 def _cmd_import_beam(args: argparse.Namespace) -> int:
     out_dir = import_ragflow_beam_case(
         Path(args.case_dir),
+        profile_ref=args.profile,
         run_id=args.run_id,
         created_at=args.created_at,
         ragflow_commit=args.ragflow_commit,
@@ -229,7 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--api-key", help="API key (default: $JUDGE_API_KEY)")
     pr.add_argument("--temperature", type=float, default=None)
     pr.add_argument("--max-tokens", type=int, default=None, help="Judge max output tokens (default: profile or 8192)")
-    pr.add_argument("--thinking", choices=("enabled", "disabled", "omit"), default=None)
+    pr.add_argument("--thinking", choices=("enabled", "disabled", "adaptive", "omit"), default=None)
     pr.add_argument("--reasoning-effort", choices=("low", "medium", "high", "xhigh", "max", "omit"), default=None)
     pr.add_argument("--json-mode", action="store_true", default=None, help="Send response_format={type: json_object}")
     pr.add_argument("--extra-body", help="Optional JSON object merged into judge request body")
@@ -243,9 +256,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     prun = sub.add_parser(
         "run-beam",
-        help="Run BEAM-100K end to end (ingest -> extraction -> consolidation -> /facts recall -> answer -> rubric judge)",
+        help="Run BEAM-100K end to end (ingest -> extraction -> consolidation -> POST /retrieve -> answer -> rubric judge)",
     )
-    prun.add_argument("--profile", help="Profile YAML (supports `extends:`; CLI flags override profile values)")
+    prun.add_argument(
+        "--profile",
+        help="Profile YAML (supports `extends:`; defaults to profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml)",
+    )
     prun.add_argument("--source", help="Path to BEAM-100K JSON or .parquet (omit to download from Hugging Face)")
     prun.add_argument("--output", help="Output directory (default: results/memory/beam/100k/<run-id>)")
     prun.add_argument("--run-id", help="Run identifier (default: <UTC>-ragflow-facts, or the original ID on resume)")
@@ -263,7 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     prun.add_argument("--answer-model", help="Answer LLM model ID (overrides profile)")
     prun.add_argument("--answer-temperature", type=float, default=None)
     prun.add_argument("--answer-max-tokens", type=int, default=None, help="Optional answer output max_tokens")
-    prun.add_argument("--answer-thinking", choices=("enabled", "disabled", "omit"), default=None)
+    prun.add_argument("--answer-thinking", choices=("enabled", "disabled", "adaptive", "omit"), default=None)
     prun.add_argument("--answer-reasoning-effort", choices=("low", "medium", "high", "xhigh", "max", "omit"), default=None)
     prun.add_argument("--answer-extra-body", help="Optional JSON object merged into answer request body")
     prun.add_argument("--stream", dest="stream", action="store_true", default=None, help="Enable answer streaming")
@@ -276,18 +292,19 @@ def build_parser() -> argparse.ArgumentParser:
     prun.add_argument("--judge-model", help="Judge LLM model ID (overrides profile; defaults to answer model)")
     prun.add_argument("--judge-temperature", type=float, default=None)
     prun.add_argument("--judge-max-tokens", type=int, default=None)
-    prun.add_argument("--judge-thinking", choices=("enabled", "disabled", "omit"), default=None)
+    prun.add_argument("--judge-thinking", choices=("enabled", "disabled", "adaptive", "omit"), default=None)
     prun.add_argument("--judge-reasoning-effort", choices=("low", "medium", "high", "xhigh", "max", "omit"), default=None)
     prun.add_argument("--judge-json-mode", action="store_true", default=None)
     prun.add_argument("--judge-extra-body", help="Optional JSON object merged into judge request body")
     prun.add_argument("--max-conversations", type=int, help="Run only first N conversations (marks run diagnostic)")
     prun.add_argument("--categories", help="Comma-separated BEAM categories (marks run diagnostic)")
     prun.add_argument("--limit", type=int, help="Run only first N questions (marks run diagnostic)")
+    prun.add_argument("--retrieve-overrides", help="Optional JSON object overriding retrieve defaults (whitelist validated)")
     prun.add_argument("--top-n", type=int, default=None, help="Recall limit (default: profile or 60)")
     prun.add_argument("--max-tokens", type=int, default=None, help="Client context token cap (0 = unlimited)")
-    prun.add_argument("--raw-agent-chars", type=int, default=None, help="Sent to /facts (0 = unabridged)")
-    prun.add_argument("--similarity-threshold", type=float, default=None, help="Optional /facts similarity_threshold")
-    prun.add_argument("--keywords-similarity-weight", type=float, default=None, help="Optional /facts keyword weight")
+    prun.add_argument("--raw-agent-chars", type=int, default=None, help="Sent to /retrieve (0 = unabridged)")
+    prun.add_argument("--similarity-threshold", type=float, default=None, help="Optional /retrieve similarity_threshold")
+    prun.add_argument("--keywords-similarity-weight", type=float, default=None, help="Optional /retrieve keyword weight")
     prun.add_argument("--batch-chars", type=int, default=None, help="0 = full session per POST /messages")
     prun.add_argument("--concurrency", type=int, default=8)
     prun.add_argument("--ragflow-timeout", type=float, default=300.0)
@@ -306,12 +323,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     pi = sub.add_parser("import-beam", help="Import and sanitize a local RAGFlow BEAM case directory")
     pi.add_argument("--case-dir", required=True)
+    pi.add_argument("--profile", required=True, help="Explicit profile YAML used to normalize and verify the case")
     pi.add_argument("--run-id", required=True)
     pi.add_argument("--created-at", required=True)
     pi.add_argument("--ragflow-commit", required=True)
     pi.add_argument("--merged-pr", type=int)
     pi.add_argument("--main-merge-commit")
-    pi.add_argument("--prompt-path", default="prompts/memory/beam/facts-answer-v1.txt")
+    pi.add_argument("--prompt-path", default=None, help="Repository prompt path (default: profile prompt_path)")
     pi.add_argument("--run-kind", default="official", choices=["official", "ablation", "diagnostic", "rejudge"])
     pi.add_argument("--no-publish", action="store_true")
     pi.set_defaults(func=_cmd_import_beam)

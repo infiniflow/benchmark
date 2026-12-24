@@ -4,22 +4,14 @@
 
 [BEAM](https://huggingface.co/datasets/Mohammadta/BEAM) evaluates long-horizon conversational memory across 10 ability categories. The **100K** split contains **20 conversations** and **400 questions** (40 per category), graded with AMB's rubric metric (`0 / 0.5 / 1` per criterion, unweighted mean across all 400 questions).
 
-## Code & Prompt Baseline
+## Published Runs
 
-| Component | Repository | Pinned Version |
-| --- | --- | --- |
-| **RAGFlow** | [`infiniflow/ragflow`](https://github.com/infiniflow/ragflow) | [`7505466f7`](https://github.com/infiniflow/ragflow/commit/7505466f705b77d18ec2488adee1dd67ae1ae059) (`v1.0.0-559-g7505466f7`, [PR #23658](https://github.com/infiniflow/ragflow/pull/23658), merged to `main` at [`e33e5bb4b`](https://github.com/infiniflow/ragflow/commit/e33e5bb4b149ebd2b8d4a9e8a6bbae6369d74207)) |
-| **Evaluator (AMB)** | [`hindsightai/agent-memory-benchmark`](https://github.com/hindsightai/agent-memory-benchmark) | [`7ac44ddfb`](https://github.com/hindsightai/agent-memory-benchmark/commit/7ac44ddfbbcafffab39af736cc91b40be33dc17c) |
-| **Answer Prompt** | This repository | [`prompts/memory/beam/facts-answer-v1.txt`](../../../prompts/memory/beam/facts-answer-v1.txt) |
-| **Profile** | This repository | [`benchmark-runner/profiles/ragflow/memory/beam-100k-facts.yaml`](../../../benchmark-runner/profiles/ragflow/memory/beam-100k-facts.yaml) |
+| Run | Rubric Mean | Details |
+| --- | ---: | --- |
+| DeepSeek V4.1 Flash | **76.99%** | [Run Card](100k/20261221-ragflow-facts-7505466f7/README.md) |
+| MiniMax M3 | **76.29%** | [Run Card](100k/20261223-ragflow-facts-m3/README.md) |
 
-## BEAM-100K Results
-
-### Verified Runs (RAGFlow)
-
-| System / Mode | Rubric Mean | RAGFlow | Extraction & Consolidation | Answer Model | Judge Model | Avg Context | Avg Recall | Details |
-| --- | ---: | --- | --- | --- | --- | ---: | ---: | --- |
-| **RAGFlow (`facts`)** | **76.99%** | [`7505466f7`](https://github.com/infiniflow/ragflow/commit/7505466f705b77d18ec2488adee1dd67ae1ae059) | DeepSeek V4.1 Flash (1214) | DeepSeek V4.1 Flash (1017) | DeepSeek V4.1 Flash (1017) | 34,864 tok | 3,207 ms | [Run Card](100k/20261221-ragflow-facts-7505466f7/README.md) |
+Percentages are rubric means over the 400-question split. Each Run Card records its own code baseline, models, prompt, parameters, per-category breakdown, data files, and verification command.
 
 ### External References (different models and setups)
 
@@ -30,209 +22,194 @@
 | LIGHT (Llama-4-Maverick) | 35.80% | `Llama-4-Maverick` | — | 400 | [BEAM Paper](https://arxiv.org/abs/2510.27246) |
 | RAG (Llama-4-Maverick) | 32.30% | `Llama-4-Maverick` | — | 400 | [BEAM Paper](https://arxiv.org/abs/2510.27246) |
 
-### Per-Category Breakdown (Latest Baseline)
-
-| Ability Category (40 Q each) | RAGFlow `facts` | Exact (`1.0`) | `>= 0.5` | Zero (`0.0`) | Hindsight (AMB)* |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `abstention` | **85.00%** | 34 | 34 | 6 | 97.50% |
-| `contradiction_resolution` | **84.69%** | 21 | 38 | 0 | 61.56% |
-| `event_ordering` | **47.29%** | 2 | 22 | 1 | 80.47% |
-| `information_extraction` | **82.66%** | 27 | 36 | 3 | 64.95% |
-| `instruction_following` | **97.50%** | 37 | 40 | 0 | 91.25% |
-| `knowledge_update` | **70.00%** | 27 | 29 | 11 | 58.75% |
-| `multi_session_reasoning` | **62.27%** | 13 | 30 | 6 | 47.38% |
-| `preference_following` | **95.00%** | 36 | 40 | 0 | 95.00% |
-| `summarization` | **69.85%** | 4 | 37 | 0 | 79.29% |
-| `temporal_reasoning` | **75.62%** | 28 | 30 | 6 | 57.50% |
-| **Overall (400 Q)** | **76.99%** | **229** | **336** | **33** | **73.37%** |
-
-> \* Hindsight reference numbers are from [`hindsightai/agent-memory-benchmark@9905feb`](https://github.com/hindsightai/agent-memory-benchmark/blob/9905feb48f7f0a820629ac06a88b75ecfef77b7f/outputs/beam/hindsight/single-query/100k.json.gz) (`gemini-3.1-pro-preview` answer, `gemini-2.5-flash-lite` judge). Both evaluate the same 400 questions, with different models and setups.
+> \* Hindsight reference numbers are from [`hindsightai/agent-memory-benchmark@9905feb`](https://github.com/hindsightai/agent-memory-benchmark/blob/9905feb48f7f0a820629ac06a88b75ecfef77b7f/outputs/beam/hindsight/single-query/100k.json.gz) (`gemini-3.1-pro-preview` answer, `gemini-2.5-flash-lite` judge). These external references use different models and setups; they are listed for context rather than controlled head-to-head ranking.
 
 ---
 
-## Step-by-Step Guide
+## Current Reproduction Guide
+
+The current runner profile is [`profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml`](../../../benchmark-runner/profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml). It targets RAGFlow's unified read-only `POST /api/v1/memories/{id}/retrieve` API and uses the MiniMax M3 model profile, embedding `Alibaba/text-embedding-v4`, and reranker `Qwen/Qwen3-Reranker`. The original MiniMax M3 run used the same retrieval path with one extra segment, `/internal`, after `/api/v1`.
 
 ### Prerequisites
 
-Install Python 3.11+ and [`uv`](https://docs.astral.sh/uv/), then run these commands from the root of the benchmark repository. Run all benchmark commands below from `benchmark-runner/`.
+Install Python 3.11+ and [`uv`](https://docs.astral.sh/uv/), then run commands from `benchmark-runner/`.
 
 ```bash
 cd benchmark-runner
-uv sync                    # sufficient for offline verification and re-judging
-uv sync --extra parquet    # also installs pyarrow to auto-download BEAM-100K from Hugging Face
+uv sync --dev
+uv sync --extra parquet    # also installs pyarrow to download BEAM-100K from Hugging Face
 ```
 
-### Option 1: Offline Verification (no API keys, no network)
+The MiniMax M3 benchmark ran on the [`refactor/memory` branch](https://github.com/luanchang-zh/ragflow/tree/refactor/memory) of `luanchang-zh/ragflow`. For reproduction, use the pinned revision [`6219c9b61`](https://github.com/infiniflow/ragflow/commit/6219c9b619aaa0431f310c4535284c771cafa06c) from that branch.
 
-Recomputes headline and per-category scores from `questions.jsonl.gz`, verifies 400/400 coverage, rubric grid, prompt SHA-256, canonical question set SHA-256, and schemas:
+In a separate terminal, check out RAGFlow and set the environment variables below before starting the server.
 
 ```bash
-uv run ragflow-bench verify ../results/memory/beam/100k/20261221-ragflow-facts-7505466f7
+git clone https://github.com/infiniflow/ragflow.git
+cd ragflow
+git fetch origin 6219c9b619aaa0431f310c4535284c771cafa06c
+git switch --detach 6219c9b619aaa0431f310c4535284c771cafa06c
 ```
 
-### Option 2: Independent Re-Judging (archived answers only, no RAGFlow needed)
-
-Re-grades our saved 400 answers with any OpenAI-compatible judge LLM using the verbatim AMB `@7ac44ddfb` BEAM rubric prompt (defaults to `max_tokens=8192`, strictly rejects `finish_reason=length`):
+RAGFlow reads Memory deployment settings from `RAGFLOW_MEMORY_*` environment variables at startup; the `memory:` block in `service_conf.yaml` is no longer used. Before starting the RAGFlow API and ingestor, set these startup-only write switches to `true` in the environment of both processes. Write switches accept only `true` or `false` (case-insensitive), and empty, invalid, or out-of-range values prevent startup. These variables are not exposed by the HTTP API, so verify them manually on the server host; the profile declares them and the runner records the declaration in `manifest.json`:
 
 ```bash
-test -f .env || cp .env.example .env
-# Edit .env and fill JUDGE_BASE_URL and JUDGE_API_KEY
-
-# Spot-check 40 questions with another judge model (omit --limit to re-judge all 400)
-uv run ragflow-bench rejudge \
-  --run ../results/memory/beam/100k/20261221-ragflow-facts-7505466f7 \
-  --judge-model gpt-4.1-mini \
-  --limit 40 \
-  --output rejudge-report.json
-
-# Or load our published DeepSeek judge profile directly (CLI flags override profile values)
-uv run ragflow-bench rejudge \
-  --run ../results/memory/beam/100k/20261221-ragflow-facts-7505466f7 \
-  --profile profiles/ragflow/memory/beam-100k-facts.yaml \
-  --concurrency 20 \
-  --output rejudge-deepseek.json
+export RAGFLOW_MEMORY_INGEST_WRITE_TOPICS=true
+export RAGFLOW_MEMORY_INGEST_WRITE_TRANSCRIPT=true
+export RAGFLOW_MEMORY_GRAPH_WRITE_LINKS=true
 ```
 
-### Option 3: End-to-End Reproduction (from scratch on RAGFlow)
+Keep the other Memory deployment variables unset or at the archived defaults so host overrides do not change ingest, consolidation, or retrieval behavior:
 
-The full pipeline runs: **create 1 Memory per conversation → submit one batch per session → wait for extraction & consolidation (`failed_rows == 0`) → `GET /api/v1/memories/{id}/facts` → answer generation → AMB rubric judging**.
+- Ingest limits: `RAGFLOW_MEMORY_INGEST_MAX_MEMORY_IDS=16`, `RAGFLOW_MEMORY_INGEST_MAX_BATCH_TURNS=200`, `RAGFLOW_MEMORY_INGEST_MAX_BATCH_CHARS=768000`, `RAGFLOW_MEMORY_INGEST_WINDOW_CHARS=3000`, `RAGFLOW_MEMORY_INGEST_EARLIER_CONTEXT_CHARS=6000`
+- Consolidation limits: `RAGFLOW_MEMORY_CONSOLIDATION_BATCH_SIZE=200`, `RAGFLOW_MEMORY_CONSOLIDATION_MERGE_BATCH_SIZE=12`, `RAGFLOW_MEMORY_CONSOLIDATION_OBSERVATION_SCAN=300`, `RAGFLOW_MEMORY_CONSOLIDATION_OBSERVATION_LIMIT=60`
+- Graph limits: `RAGFLOW_MEMORY_GRAPH_ENTITY_CANDIDATE_SCAN=200`, `RAGFLOW_MEMORY_GRAPH_ENTITY_MENTION_LIMIT=200`
+- Retrieval and answer limits: `RAGFLOW_MEMORY_RETRIEVAL_ARM_CANDIDATE_CAP=120`, `RAGFLOW_MEMORY_RETRIEVAL_FUSION_POOL_CAP=300`, `RAGFLOW_MEMORY_RETRIEVAL_RERANK_POOL_CAP=300`, `RAGFLOW_MEMORY_ANSWER_MAX_CONTEXT_TOKENS=16384`
 
-#### Step 1: Start RAGFlow and prepare models
+The runner sets extraction temperature to `0.1` on each memory and checks it when reusing memories. It waits on `GET /api/v1/memories/{id}/status`, stops on failed, exhausted, or non-zero `failed_rows` states, and checks the expected submitted batch count before starting retrieval.
 
-```bash
-# In a separate terminal, start both the API and the ingestor.
-git clone https://github.com/infiniflow/ragflow.git && cd ragflow
-git checkout 7505466f705b77d18ec2488adee1dd67ae1ae059
-# Start RAGFlow following the upstream deployment docs
-```
+In the RAGFlow UI, add the models used inside RAGFlow and copy their exact model IDs. Named instances use `<model>@<instance>@<provider>`; for the default instance you can use `<model>@<provider>`.
 
-In your running RAGFlow UI:
+- Extraction and consolidation: MiniMax M3
+- Embedding: `text-embedding-v4`
+- Reranker: `qwen3-rerank`
 
-1. Open **Model Providers** and add the models used inside RAGFlow for memory ingestion/retrieval:
-   - **DeepSeek V4.1 Flash 1214** for extraction and consolidation
-   - **Embedding model**
-   - **Qwen3 reranker** (required to match the published run, optional for custom experiments)
-2. Copy the exact model IDs from your deployment. Named instances use `<model>@<instance>@<provider>`, for example `qwen3-rerank@my-instance@<provider>`. For the default instance you can also use `<model>@<provider>`.
-3. Open **API Keys** and generate a RAGFlow API key.
+### Configure environment variables
 
-#### Step 2: Configure `.env`
-
-Return to the benchmark terminal in `benchmark-runner/`. The profile describes the model family. To bind Qwen3 to a new memory, supply your local ID via `RAGFLOW_RERANK_ID` or `--rerank-id`. Omitting it runs without that binding.
-
-```bash
-test -f .env || cp .env.example .env
-```
-
-Edit `benchmark-runner/.env` (automatically loaded by `ragflow-bench`; never committed):
+Copy `.env.example` to `.env` in `benchmark-runner/` and fill the endpoints, keys, and model IDs (`.env` is loaded automatically and never committed). Use exact answer/judge model IDs accepted by your provider; the profile defaults to `MiniMax-M3`.
 
 ```dotenv
 RAGFLOW_BASE_URL=http://<ragflow-host>:9380
 RAGFLOW_API_KEY=<your-ragflow-api-key>
-RAGFLOW_LLM_ID=deepseek-ai/DeepSeek-V4.1-Flash-1214@<instance>@<provider>
-RAGFLOW_EMBD_ID=<embedding-model>@<instance>@<provider>
-RAGFLOW_RERANK_ID=<rerank-model>@<instance>@<provider>
+RAGFLOW_LLM_ID=MiniMax-M3@<instance>@<provider>
+RAGFLOW_EMBD_ID=text-embedding-v4@<instance>@<provider>
+RAGFLOW_RERANK_ID=qwen3-rerank@<instance>@<provider>
 
 ANSWER_BASE_URL=https://<answer-provider>/v1
 ANSWER_API_KEY=<answer-api-key>
 
-# Optional if identical to ANSWER_BASE_URL; required whenever using a different provider/URL.
+# Optional when JUDGE_BASE_URL equals ANSWER_BASE_URL; required for a different judge endpoint.
 JUDGE_BASE_URL=https://<judge-provider>/v1
 JUDGE_API_KEY=<judge-api-key>
 ```
 
-> **Cross-provider safety:** `JUDGE_API_KEY` automatically falls back to `ANSWER_API_KEY` **only** when `JUDGE_BASE_URL` equals `ANSWER_BASE_URL`. If your judge uses a different endpoint, you must set `JUDGE_API_KEY` explicitly.
+`JUDGE_API_KEY` falls back to `ANSWER_API_KEY` only when the two base URLs match. Cross-provider setups must configure both keys explicitly.
 
-#### Step 3: Dataset source (online or local)
+### Data preparation
 
-- **Online (default):** Run with `uv run --extra parquet ragflow-bench run-beam ...`. Each invocation, including `--resume`, downloads `100K-00000-of-00001.parquet` from [`Mohammadta/BEAM`](https://huggingface.co/datasets/Mohammadta/BEAM) into memory. To avoid repeated downloads, save a local copy and pass the same `--source` on each invocation.
-- **Offline / mirror:** Pass `--source /path/to/100K-00000-of-00001.parquet` (or a pre-converted BEAM JSON file) to avoid downloading from Hugging Face.
+- **Online (default):** `uv run --extra parquet ragflow-bench run-beam ...` downloads `100K-00000-of-00001.parquet` from [`Mohammadta/BEAM`](https://huggingface.co/datasets/Mohammadta/BEAM) into memory. For repeated runs or `--resume`, save a local copy and pass `--source /path/to/100K-00000-of-00001.parquet` on each invocation.
+- **Offline / mirror:** pass `--source /path/to/100K-00000-of-00001.parquet` (or a pre-converted BEAM JSON file).
 
-#### Step 4: Run (smoke test, full run, custom models, resume, or reuse)
+### Profile parameters
 
-`--concurrency 20` lets up to 20 questions across all selected conversations run at once. The runner waits for all selected memories to finish ingestion and consolidation first. Each question then goes through retrieval, generation and grading in order, with one judge call per rubric item. Configure ingestion workers separately in RAGFlow.
+The profile sends `POST /api/v1/memories/{id}/retrieve` with `query_date` set to the conversation's last session anchor and without falling back to any other retrieval endpoint:
 
-By default, `run-beam` waits up to 6 hours for extraction and consolidation across all selected memories (`--wait-timeout 21600`). Answer and judge requests use a 9-minute socket timeout (`--llm-timeout 540`). Both defaults apply to fresh runs and `--resume`. If you override them, repeat the flags when resuming.
+```json
+{
+  "query": "<question>",
+  "query_date": "<conversation-anchor>",
+  "limit": 60,
+  "raw_agent_chars": 0,
+  "similarity_threshold": 0.2,
+  "keywords_similarity_weight": 0.7,
+  "overrides": {"fusion": "rrf", "raw_quota": 6, "overview_quota": 8}
+}
+```
 
-The published run used **DeepSeek V4.1 Flash 1017** for both answering and judging. The profile's `model_version` describes the target release. Select it using the exact model IDs your provider accepts via `--answer-model` and `--judge-model`. Keep those overrides when resuming. For independent re-judging, use `--judge-model`.
+`--max-tokens` is the client-side retrieved-context cap (`0` = unlimited), not generation token quota. Answer requests use `temperature=0.0`, `thinking={"type":"adaptive"}`, `reasoning_effort=max`, streaming enabled, and no output `max_tokens`. Judge requests use `temperature=0.1`, omit `thinking`, set `reasoning_effort=max`, use `max_tokens=8192`, and are non-streaming. Run the real CLI help with `uv run ragflow-bench run-beam --help` for all flags.
 
-Check both roles in `manifest.json` after the run. The published endpoint reported `deepseek-v4-1-flash-261017` for both. An unversioned alias can change over time.
+### Run, resume, and reuse
 
-**A. Fastest 1-question smoke test** (ingests only Conversation 1 and answers 1 question — verifies RAGFlow, models, and judge end to end in minutes):
+**A. Fast smoke test** (ingests only Conversation 1 and answers 1 question):
 
 ```bash
 uv run --extra parquet ragflow-bench run-beam \
-  --profile profiles/ragflow/memory/beam-100k-facts.yaml \
+  --profile profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml \
   --limit 1 \
   --output ./runs/beam-smoke
 ```
 
-**B. Single-conversation test (20 questions):**
+**B. Full BEAM-100K run:**
 
 ```bash
 uv run --extra parquet ragflow-bench run-beam \
-  --profile profiles/ragflow/memory/beam-100k-facts.yaml \
-  --max-conversations 1 --concurrency 20 \
-  --ragflow-commit 7505466f705b77d18ec2488adee1dd67ae1ae059 \
-  --output ./runs/beam-conv1
-```
-
-**C. Full BEAM-100K run (20 conversations, 400 questions):**
-
-```bash
-# Reproducing our published profile
-uv run --extra parquet ragflow-bench run-beam \
-  --profile profiles/ragflow/memory/beam-100k-facts.yaml \
+  --profile profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml \
   --concurrency 20 \
-  --ragflow-commit 7505466f705b77d18ec2488adee1dd67ae1ae059 \
+  --ragflow-commit 6219c9b619aaa0431f310c4535284c771cafa06c \
   --output ./runs/beam-100k-full
-
-# Or running with your own OpenAI / Gemini models (without provider-specific thinking flags)
-uv run --extra parquet ragflow-bench run-beam \
-  --answer-model gpt-4.1-mini \
-  --judge-model gpt-4.1-mini \
-  --concurrency 20 \
-  --output ./runs/beam-100k-gpt41mini
 ```
 
-*(If you start from `--profile` but switch to a standard endpoint that rejects `thinking` / `reasoning_effort`, pass `--answer-thinking omit --answer-reasoning-effort omit --judge-thinking omit --judge-reasoning-effort omit`.)*
+**C. Resume an interrupted run:**
 
-**D. Resume an interrupted run** (rate limits, HTTP 524, service restart, or switching providers):
+To continue an interrupted run, repeat the original command with `--resume` and the same `--output` directory. The runner checks each stage against `<output>/checkpoints.sqlite3`.
 
-Every stage (`ingest`, `retrieval`, `answer`, `judgment`) is checkpointed to `<output>/checkpoints.sqlite3`. Repeat the original command with `--resume`, keeping the same `--output`, dataset, question selection and model settings. The runner inherits `--run-id` and `--ragflow-commit` unless you explicitly override them. For example, to resume the published profile in C:
+- **Ingestion** — If the dataset, reported server version, or ingestion settings change the ingestion fingerprint, the runner refuses to reuse the saved memory. Restore the original settings or choose a new output directory.
+- **Retrieval and answering** — Changing retrieval overrides reruns retrieval and answer generation for affected questions. Changing only the answer prompt or answer model reuses matching retrieval results and regenerates answers.
+- **Judging** — The runner reuses a grade if the answer text, question, reference answers, rubric, category, and judge settings still match. Changing only the judge settings reruns grading without repeating retrieval or answer generation.
+
+If a write request has an unknown outcome, the runner stops to avoid sending it twice. Check the affected memory on the server before proceeding.
 
 ```bash
 uv run --extra parquet ragflow-bench run-beam \
-  --profile profiles/ragflow/memory/beam-100k-facts.yaml \
+  --profile profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml \
   --concurrency 20 \
   --resume \
   --output ./runs/beam-100k-full
 ```
 
-**E. Reuse already ingested memories** (iterate on answer prompts, `--top-n`, or answer/judge models without re-running extraction & consolidation):
+**D. Reuse existing memories** (iterate on prompts, retrieve parameters, or answer/judge models without re-running extraction and consolidation):
 
-Pass existing RAGFlow memory IDs in conversation order via `--reuse-memory`. The runner verifies each memory's actual model bindings (`/memories/{id}/config`) against any requested model flags and confirms consolidation finished with `failed_rows == 0`:
+Pass existing RAGFlow memory IDs in conversation order. The runner verifies each memory's actual model bindings, extraction temperature, memory type, decision model, settled/failed status, and expected submitted batch count before retrieval:
 
 ```bash
 uv run --extra parquet ragflow-bench run-beam \
-  --profile profiles/ragflow/memory/beam-100k-facts.yaml \
+  --profile profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml \
   --reuse-memory <mem_id_conv1>,<mem_id_conv2>,... \
-  --top-n 60 \
   --output ./runs/beam-100k-reuse
 ```
 
-#### Step 5: Inspect & verify outputs
+### Offline verification and re-judging
 
-Each run writes to `--output`:
-
-| File | Purpose |
-| --- | --- |
-| `summary.json` | Headline Rubric Mean, per-category breakdown, latency percentiles, context tokens, API token usage, error counts |
-| `manifest.json` | Exact code baselines, model IDs, prompt SHA-256, dataset hashes, and pipeline parameters |
-| `questions.jsonl.gz` | Complete per-question retrieved metrics, generated answers, and rubric criteria scores |
-| `checkpoints.sqlite3` | Local SQLite resume cache (gitignored; do not commit) |
-
-Verify any finished run archive offline:
+Offline verification needs no API keys, RAGFlow server, or network; it recomputes scores and checks schemas, hashes, profiles, and sanitization:
 
 ```bash
-uv run ragflow-bench verify ./runs/beam-100k-full
+uv run ragflow-bench verify ../results/memory/beam/100k/20261223-ragflow-facts-m3
+uv run ragflow-bench verify          # all runs, baselines, external refs, sanitization
 ```
+
+Independent re-judging re-grades archived answers only, using the verbatim AMB `@7ac44ddfb` BEAM rubric prompt, without RAGFlow:
+
+```bash
+uv run ragflow-bench rejudge \
+  --run ../results/memory/beam/100k/20261223-ragflow-facts-m3 \
+  --judge-model gpt-4.1-mini \
+  --limit 40 \
+  --output rejudge-report.json
+```
+
+Offline verification is deterministic for the immutable archive. Online re-runs create fresh memories and call models again, so model output and scores can vary across runs.
+
+Each run writes `manifest.json`, `summary.json`, and `questions.jsonl.gz` to `--output`; `checkpoints.sqlite3` is a local resume cache and must not be committed.
+
+---
+
+## Historical Guide (Pinned Benchmark Commit)
+
+The DeepSeek V4.1 Flash archive at [`100k/20261221-ragflow-facts-7505466f7`](100k/20261221-ragflow-facts-7505466f7/README.md) is preserved with its historical profile and script snapshot. Use a separate checkout pinned to the public benchmark commit so you do not switch an active working branch:
+
+```bash
+git clone https://github.com/infiniflow/benchmark.git benchmark-deepseek
+cd benchmark-deepseek
+git switch --detach be2e417ef4d05ee01621e594f3c5ad937928b742
+cd benchmark-runner
+uv sync --dev
+uv run ragflow-bench verify
+```
+
+Follow the full guide in that pinned snapshot: [`results/memory/beam/README.md` at `be2e417`](https://github.com/infiniflow/benchmark/blob/be2e417ef4d05ee01621e594f3c5ad937928b742/results/memory/beam/README.md#step-by-step-guide), which covers the setup and reproduction steps for RAGFlow [`7505466f705b77d18ec2488adee1dd67ae1ae059`](https://github.com/infiniflow/ragflow/commit/7505466f705b77d18ec2488adee1dd67ae1ae059), the DeepSeek V4.1 Flash models, and the BEAM-100K data. `be2e417ef4d05ee01621e594f3c5ad937928b742` is a publicly available script snapshot.
+
+## Versioning Notes
+
+- Archived run directories are immutable. Each Run Card and `manifest.json` records the exact RAGFlow commit, evaluator commit, prompt hash, models, and pipeline parameters for that run.
+- When publishing a new benchmark generation, first pin the previous public benchmark commit SHA and its guide link (as done above for the DeepSeek V4.1 Flash run), then update the mainline profile and guide.
+- `results/baselines.json` keeps historical baseline keys unchanged and adds a new key per published run; consumers should use `run_path`, `run_id`, and the manifest rather than parsing baseline keys.

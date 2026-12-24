@@ -1,0 +1,77 @@
+schema_version: 1
+profile_id: ragflow/memory/beam-100k-retrieve-m3
+display_name: RAGFlow Memory Retrieve (BEAM-100K, MiniMax M3)
+description: >-
+  Full-session memory ingestion with MiniMax M3 extraction and consolidation,
+  unified POST /api/v1/memories/{id}/retrieve with explicit RRF quotas, and
+  MiniMax M3 answer generation and rubric judging.
+suite: memory/beam#100k
+system: ragflow
+mode: facts
+pipeline:
+  ingest:
+    strategy: full_session
+    batch_chars: 0
+    isolation: one_memory_per_conversation
+    memory_types:
+      - memory_facts
+    system_prompt: >-
+      Long-term conversational memory storing factual knowledge, timelines, and
+      preferences from user-assistant sessions.
+    temperature: 0.1
+    server_requirements:
+      RAGFLOW_MEMORY_INGEST_WRITE_TOPICS: true
+      RAGFLOW_MEMORY_INGEST_WRITE_TRANSCRIPT: true
+      RAGFLOW_MEMORY_GRAPH_WRITE_LINKS: true
+    models:
+      extract: MiniMax-M3
+      consolidate: MiniMax-M3
+      embedding: Alibaba/text-embedding-v4
+  retrieve:
+    endpoint: POST /api/v1/memories/{id}/retrieve
+    top_n: 60
+    overrides:
+      fusion: rrf
+      raw_quota: 6
+      overview_quota: 8
+    similarity_threshold: 0.2
+    keyword_weight: 0.7
+    rerank_model: Qwen/Qwen3-Reranker
+    decision_model: null
+    context_token_limit: null
+    raw_agent_char_limit: 0
+    query_date_policy: last_time_anchor_midnight
+    token_counter: cl100k_base
+  answer:
+    prompt_path: prompts/memory/beam/facts-answer-v1.txt
+    prompt_sha256: 39948b268b1eecc39174028ba07ef84e504cb22b0d60fde76261de196be3d684
+    append_memory_system_prompt: true
+    model:
+      canonical_model: MiniMax-M3
+      model_version: null
+      protocol: openai-compatible
+      base_url_env: ANSWER_BASE_URL
+      api_key_env: ANSWER_API_KEY
+    params:
+      temperature: 0.0
+      thinking: adaptive
+      reasoning_effort: max
+      stream: true
+      output_max_tokens: null
+  judge:
+    evaluator: amb
+    evaluator_repo: https://github.com/hindsightai/agent-memory-benchmark
+    evaluator_commit: 7ac44ddfbbcafffab39af736cc91b40be33dc17c
+    algorithm: amb_beam_rubric_v1
+    model:
+      canonical_model: MiniMax-M3
+      model_version: null
+      protocol: openai-compatible
+      base_url_env: JUDGE_BASE_URL
+      api_key_env: JUDGE_API_KEY
+    params:
+      temperature: 0.1
+      thinking: null
+      reasoning_effort: max
+      stream: false
+      output_max_tokens: 8192

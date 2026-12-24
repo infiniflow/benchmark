@@ -14,13 +14,16 @@ The runner, configurations, prompts, and archived results behind RAGFlow's publi
 - **Pinned Baselines & Profiles:** Every benchmark pins its RAGFlow commit, evaluator commit, versioned prompts (`prompts/`), and composable YAML profiles (`benchmark-runner/profiles/`).
 - **Verifiable Archives:** Every published score is backed by an immutable run directory under `results/` containing per-question answers and gradings (`questions.jsonl.gz`), verified offline in CI (`ragflow-bench verify`).
 
-## Benchmarks (Latest Baselines)
+## Benchmarks
 
-| Track | Benchmark | Mode | Score | RAGFlow | Extraction & Consolidation | Answer Model | Judge Model | Details |
-| --- | --- | --- | ---: | --- | --- | --- | --- | --- |
-| Memory | [BEAM-100K](results/memory/beam/README.md) | `facts` | **76.99%** (Rubric Mean) | [`7505466f7`](https://github.com/infiniflow/ragflow/commit/7505466f705b77d18ec2488adee1dd67ae1ae059) | DeepSeek V4.1 Flash (1214) | DeepSeek V4.1 Flash (1017) | DeepSeek V4.1 Flash (1017) | [Leaderboard & Guide](results/memory/beam/README.md) · [Run Card](results/memory/beam/100k/20261221-ragflow-facts-7505466f7/README.md) |
+### BEAM-100K
 
-> Full run histories, external reference tables, per-category breakdowns, and dataset-specific reproduction steps live under `results/<track>/<dataset>/README.md`.
+Scores are rubric means on the 400-question BEAM-100K split:
+
+- [DeepSeek V4.1 Flash · 76.99%](results/memory/beam/100k/20261221-ragflow-facts-7505466f7/README.md)
+- [MiniMax M3 · 76.29%](results/memory/beam/100k/20261223-ragflow-facts-m3/README.md)
+
+Each Run Card records its own code baseline, models, prompt, configuration, data files, and verification command. Reproduction guides, external references, and methodology live in the [BEAM guide](results/memory/beam/README.md) and [METHODOLOGY.md](METHODOLOGY.md).
 
 ## Layout
 
@@ -50,30 +53,29 @@ uv run ragflow-bench verify
 
 # 2. Independent re-judging — re-grades archived answers with any OpenAI-compatible judge LLM
 uv run ragflow-bench rejudge \
-  --run ../results/memory/beam/100k/20261221-ragflow-facts-7505466f7 \
+  --run ../results/memory/beam/100k/20261223-ragflow-facts-m3 \
   --judge-model gpt-4.1-mini --limit 40
 
 # 3. End-to-end benchmark run — ingest -> consolidate -> retrieve -> answer -> judge (1-question smoke test)
 uv run --extra parquet ragflow-bench run-beam \
-  --profile profiles/ragflow/memory/beam-100k-facts.yaml \
   --limit 1 --output ./runs/beam-smoke
 
 # 4. Leak & sanitization scan (also included inside `verify`)
 uv run ragflow-bench sanitize
 ```
 
-To reproduce the published run, set `RAGFLOW_RERANK_ID` to your Qwen3 reranker ID. See the [BEAM step-by-step guide](results/memory/beam/README.md#step-by-step-guide) for full RAGFlow setup, custom models, `--resume`, and `--reuse-memory` workflows.
+`run-beam` defaults to the current profile and unified `POST /api/v1/memories/{id}/retrieve`. Set `RAGFLOW_RERANK_ID` to the matching Qwen3 reranker ID in your RAGFlow instance. See the [BEAM current reproduction guide](results/memory/beam/README.md#current-reproduction-guide) for RAGFlow setup, server prerequisites, data preparation, `--resume`, and `--reuse-memory` workflows. The historical DeepSeek V4.1 Flash guide is pinned separately under [Historical Guide](results/memory/beam/README.md#historical-guide-pinned-benchmark-commit).
 
 ### How Configuration & Archives Work
 
 - **Config precedence:** `CLI flags > environment variables (.env auto-loaded) > --profile YAML (supports extends:) > safe defaults`. Provider-specific parameters like `thinking` / `reasoning_effort` are omitted unless set by a profile or CLI flag.
 - **API key isolation:** `JUDGE_API_KEY` falls back to `ANSWER_API_KEY` only when `JUDGE_BASE_URL` and `ANSWER_BASE_URL` match; cross-provider setups must configure both keys explicitly.
-- **Resumable runs:** `run-beam` persists `ingest`, `retrieval`, `answer`, and `judgment` stages in local `checkpoints.sqlite3` (gitignored); interrupted runs continue without repeating completed stages via `--resume --output <dir>`.
+- **Resumable runs** — Use `--resume --output <dir>` to reuse matching checkpoints in `checkpoints.sqlite3`. A changed ingestion fingerprint blocks reuse of the saved memory. Changes to retrieval, answer, or judge settings rerun only the stages whose inputs or settings have changed.
 - **Run directory contents:** Each archived run contains `manifest.json`, `summary.json`, `questions.jsonl.gz`, and a human-maintained `README.md` run card.
 
 ## Publishing a New Run
 
 1. Archive the completed run under `results/<track>/<dataset>/<split>/<run_id>/` (`manifest.json`, `summary.json`, `questions.jsonl.gz`, and a `README.md` run card).
 2. Run `uv run ragflow-bench verify` (and `uv run pytest -v`) from `benchmark-runner/` to confirm recomputed scores, hashes, schemas, and sanitization all pass.
-3. Update the benchmark page (`results/<track>/<dataset>/README.md`); if promoting a new official baseline, also update `results/baselines.json` and the summary table above.
+3. Update the benchmark page (`results/<track>/<dataset>/README.md`); if promoting a new official baseline, also update `results/baselines.json` and the score links above. Before replacing the current mainline guide, pin the previous public benchmark commit SHA and guide link first.
 4. Open a pull request — GitHub Actions runs `pytest` and `ragflow-bench verify` automatically.

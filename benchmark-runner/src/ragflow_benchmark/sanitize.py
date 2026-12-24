@@ -27,6 +27,7 @@ HARD_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("internal_tenant_model", re.compile(re.escape(_INTERNAL_TENANT_MARKER))),
     ("internal_provider_suffix", re.compile(r"@OpenAI-API-Compatible\b|@Tongyi-Qianwen\b")),
     ("internal_db_name", re.compile(re.escape(_INTERNAL_DB_PREFIX) + r"\d+_[0-9a-z_]+")),
+    ("ragflow_memory_id", re.compile(r"\b[0-9a-f]{32}\b")),
 ]
 
 # Group B: forbidden in published data, configs, profiles, and manifests (loopback / private network endpoints).
@@ -85,6 +86,13 @@ def _strip_free_text_fields(row: dict[str, Any]) -> dict[str, Any]:
             ],
         }
     return out
+
+
+def scan_public_json_text(text: str, rel: str) -> list[Finding]:
+    """Scan generated public JSON-like text for both hard leaks and internal endpoints."""
+    findings = _scan_text(text, rel, HARD_PATTERNS)
+    findings.extend(_scan_text(text, rel, ENDPOINT_PATTERNS))
+    return findings
 
 
 def scan_questions_gz(path: Path, rel: str) -> list[Finding]:

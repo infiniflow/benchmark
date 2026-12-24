@@ -13,6 +13,19 @@
       "main_merge_commit": "e33e5bb4b149ebd2b8d4a9e8a6bbae6369d74207",
       "evaluator_commit": "7ac44ddfbbcafffab39af736cc91b40be33dc17c",
       "updated_at": "2026-12-21"
+    },
+    "memory/beam/100k/facts/minimax-m3": {
+      "run_id": "20261223-ragflow-facts-m3",
+      "run_path": "results/memory/beam/100k/20261223-ragflow-facts-m3",
+      "system": "ragflow",
+      "mode": "facts",
+      "ragflow_repo": "https://github.com/infiniflow/ragflow",
+      "ragflow_commit": "35b5d449491f30740ad620858c994dc0aa645d06",
+      "ragflow_version": "v1.1.0-341-g35b5d4494",
+      "merged_pr": null,
+      "main_merge_commit": null,
+      "evaluator_commit": "7ac44ddfbbcafffab39af736cc91b40be33dc17c",
+      "updated_at": "2026-12-23"
     }
   }
 }

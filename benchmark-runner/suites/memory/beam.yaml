@@ -11,6 +11,7 @@ upstream:
   evaluator_repo: https://github.com/hindsightai/agent-memory-benchmark
   evaluator_commit: 7ac44ddfbbcafffab39af736cc91b40be33dc17c
   evaluator_file: src/memory_bench/dataset/beam.py
+default_profile: profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml
 task_type: qa_rubric
 scoring:
   algorithm: amb_beam_rubric_v1

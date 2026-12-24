@@ -3,11 +3,11 @@
   "baselines": {
     "ragflow": {
       "repo": "https://github.com/infiniflow/ragflow",
-      "commit": "7505466f705b77d18ec2488adee1dd67ae1ae059",
-      "version": "v1.0.0-559-g7505466f7",
-      "merged_pr": 23658,
-      "merged_pr_url": "https://github.com/infiniflow/ragflow/pull/23658",
-      "main_merge_commit": "e33e5bb4b149ebd2b8d4a9e8a6bbae6369d74207",
+      "commit": "6219c9b619aaa0431f310c4535284c771cafa06c",
+      "version": "v1.1.0-345-g6219c9b61",
+      "merged_pr": null,
+      "merged_pr_url": null,
+      "main_merge_commit": null,
       "server_prompt_refs": {
         "extractor": "internal/service/memory_extractor.go",
         "consolidation": "internal/service/memory_consolidation_prompt.go",
@@ -24,7 +24,9 @@
   "suites": [
     "suites/memory/beam.yaml"
   ],
+  "default_profile": "profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml",
   "profiles": [
+    "profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml",
     "profiles/ragflow/memory/beam-100k-facts.yaml"
   ],
   "external_references": [

@@ -433,7 +433,7 @@ def _stated_window(row: dict[str, Any]) -> tuple[str, str]:
 
 
 def render_rows(rows: list[dict[str, Any]], max_tokens: int = 0) -> tuple[str, int]:
-    """Render GET /facts rows: memory_facts -> observation -> other, with `(stated)` dates."""
+    """Render Retrieve rows: memory_facts -> observation -> other, with `(stated)` dates."""
     groups: tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] = ([], [], [])
     for row in rows:
         kind = str(row.get("message_type") or "").lower()
@@ -477,18 +477,43 @@ def render_rows(rows: list[dict[str, Any]], max_tokens: int = 0) -> tuple[str, i
 
 # ── RAGFlow HTTP Client (loopback proxy-free, remote proxy-aware) ──────────────
 
+class RAGFlowRequestError(RuntimeError):
+    """HTTP/API error from RAGFlow with an explicit retryability classification."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        code: Any = None,
+        retryable: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.retryable = retryable
+
+
 class RAGFlowClient:
     """Minimal stdlib HTTP client for RAGFlow /api/v1."""
 
     def __init__(self, base_url: str, api_key: str, *, timeout_s: float = 300.0):
-        self.base_url = base_url.rstrip("/")
+        base = base_url.rstrip("/")
+        self.base_url = base
         self.api_key = api_key.strip()
         self.timeout_s = timeout_s
-        host = urllib.parse.urlsplit(self.base_url).hostname or ""
+        parts = urllib.parse.urlsplit(base)
+        path = parts.path.rstrip("/")
+        self._api_root = base if path.endswith("/api/v1") else base + "/api/v1"
+        host = parts.hostname or ""
         if host in {"127.0.0.1", "localhost", "::1"}:
             self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         else:
             self._opener = urllib.request.build_opener()
+
+    @staticmethod
+    def _is_retryable_status(status_code: int) -> bool:
+        return status_code == 429 or status_code >= 500
 
     def request(
         self,
@@ -498,7 +523,7 @@ class RAGFlowClient:
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
     ) -> Any:
-        url = self.base_url + "/api/v1" + path
+        url = self._api_root + (path if path.startswith("/") else "/" + path)
         if params:
             qs = urllib.parse.urlencode([(k, v) for k, v in params.items() if v is not None and v != ""])
             if qs:
@@ -511,34 +536,75 @@ class RAGFlowClient:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with self._opener.open(req, timeout=self.timeout_s) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
+                raw = resp.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"RAGFlow {method} {path} HTTP {exc.code}: {body}") from exc
+            raise RAGFlowRequestError(
+                f"RAGFlow {method} {path} HTTP {exc.code}: {body}",
+                status_code=exc.code,
+                retryable=self._is_retryable_status(int(exc.code)),
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+            raise RAGFlowRequestError(
+                f"RAGFlow {method} {path} request failed: {exc}",
+                retryable=True,
+            ) from exc
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RAGFlowRequestError(
+                f"RAGFlow {method} {path} returned non-JSON response: {raw[:200]}",
+                retryable=True,
+            ) from exc
+        if not isinstance(payload, dict):
+            raise RAGFlowRequestError(f"RAGFlow {method} {path} returned invalid payload", retryable=False)
         if payload.get("code") != 0:
-            raise RuntimeError(f"RAGFlow {method} {path} error code={payload.get('code')}: {payload.get('message')}")
+            raise RAGFlowRequestError(
+                f"RAGFlow {method} {path} error code={payload.get('code')}: {payload.get('message')}",
+                code=payload.get("code"),
+                retryable=False,
+            )
         return payload.get("data")
+
+    def _read_with_retry(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+        retries: int = 4,
+    ) -> Any:
+        last_err: Exception | None = None
+        for attempt in range(max(1, retries)):
+            try:
+                return self.request(method, path, params=params, json_body=json_body)
+            except Exception as exc:
+                if not getattr(exc, "retryable", False):
+                    raise
+                last_err = exc
+                if attempt + 1 < retries:
+                    time.sleep(min(2**attempt, 16))
+        raise RAGFlowRequestError(
+            f"RAGFlow {method} {path} failed after {retries} attempts: {last_err}",
+            status_code=getattr(last_err, "status_code", None),
+            code=getattr(last_err, "code", None),
+            retryable=True,
+        ) from last_err
 
     def get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
         return self.request("GET", path, params=params)
 
     def get_with_retry(self, path: str, *, params: dict[str, Any] | None = None, retries: int = 4) -> Any:
-        """Retry read-only GET calls on transient network/5xx/timeout errors."""
-        last_err: Exception | None = None
-        for attempt in range(max(1, retries)):
-            try:
-                return self.get(path, params=params)
-            except Exception as exc:
-                msg = str(exc)
-                if any(f"HTTP {code}" in msg for code in (400, 401, 403, 404)):
-                    raise
-                last_err = exc
-                if attempt + 1 < retries:
-                    time.sleep(min(2**attempt, 16))
-        raise RuntimeError(f"RAGFlow GET {path} failed after {retries} attempts: {last_err}")
+        """Retry read-only GET calls only on transient network/429/5xx errors."""
+        return self._read_with_retry("GET", path, params=params, retries=retries)
 
     def post(self, path: str, *, json_body: dict[str, Any]) -> Any:
         return self.request("POST", path, json_body=json_body)
+
+    def post_with_retry(self, path: str, *, json_body: dict[str, Any], retries: int = 4) -> Any:
+        """Retry the read-only Retrieve POST only on transient network/429/5xx errors."""
+        return self._read_with_retry("POST", path, json_body=json_body, retries=retries)
 
     def put(self, path: str, *, json_body: dict[str, Any]) -> Any:
         return self.request("PUT", path, json_body=json_body)
@@ -552,23 +618,76 @@ def validate_reused_memory_config(
     embd_id: str | None = None,
     rerank_id: str | None = None,
     decision_id: str | None = None,
-) -> dict[str, str]:
-    """Verify reused memory bindings match any explicitly requested model IDs."""
-    checks = [
+    expected_ingest_models: dict[str, str | None] | None = None,
+    expected_rerank_model: str | None = None,
+    expected_decision_model: str | None = None,
+    expected_memory_types: list[str] | None = None,
+    expected_system_prompt: str | None = None,
+    expected_temperature: float | None = 0.1,
+) -> dict[str, Any]:
+    """Verify reused memory bindings match explicit flags, profile expectations, and ingest settings."""
+    mismatches: list[str] = []
+
+    explicit_checks = [
         ("llm_id", llm_id),
         ("embd_id", embd_id),
         ("rerank_id", rerank_id),
         ("decision_id", decision_id),
     ]
-    mismatches = []
-    for field, requested in checks:
+    for field, requested in explicit_checks:
         if requested:
             actual = str(actual_cfg.get(field) or "")
             if actual != requested:
                 mismatches.append(f"{field}: expected {requested!r}, memory has {actual!r}")
+
+    canonical_checks: list[tuple[str, str | None]] = []
+    if expected_ingest_models:
+        canonical_checks.append(("llm_id", expected_ingest_models.get("extract")))
+        canonical_checks.append(("embd_id", expected_ingest_models.get("embedding")))
+    if expected_rerank_model is not None:
+        canonical_checks.append(("rerank_id", expected_rerank_model))
+    if expected_decision_model is not None:
+        canonical_checks.append(("decision_id", expected_decision_model))
+    for field, expected_canonical in canonical_checks:
+        if expected_canonical is None:
+            continue
+        actual = str(actual_cfg.get(field) or "")
+        if canonicalize_model(actual) != canonicalize_model(expected_canonical):
+            mismatches.append(
+                f"{field}: expected model {expected_canonical!r}, memory has {actual!r}"
+            )
+    if expected_decision_model is None and actual_cfg is not None:
+        actual_decision = str(actual_cfg.get("decision_id") or "")
+        if actual_decision:
+            mismatches.append(f"decision_id: expected none, memory has {actual_decision!r}")
+
+    if expected_temperature is not None:
+        actual_temp = actual_cfg.get("temperature")
+        if not isinstance(actual_temp, (int, float)) or isinstance(actual_temp, bool):
+            mismatches.append(f"temperature: expected {expected_temperature!r}, memory has {actual_temp!r}")
+        elif abs(float(actual_temp) - float(expected_temperature)) > 1e-9:
+            mismatches.append(f"temperature: expected {expected_temperature!r}, memory has {actual_temp!r}")
+
+    if expected_system_prompt is not None:
+        actual_prompt = str(actual_cfg.get("system_prompt") or "").strip()
+        if actual_prompt != expected_system_prompt.strip():
+            mismatches.append("system_prompt: does not match the profile memory system prompt")
+
+    if expected_memory_types is not None:
+        actual_types = actual_cfg.get("memory_type")
+        if not isinstance(actual_types, list) or any(not isinstance(x, str) for x in actual_types):
+            mismatches.append(f"memory_type: expected {expected_memory_types!r}, memory has {actual_types!r}")
+        else:
+            expected_set = set(expected_memory_types)
+            actual_set = set(actual_types)
+            if "raw" not in expected_set:
+                actual_set = actual_set - {"raw"}
+            if actual_set != expected_set:
+                mismatches.append(f"memory_type: expected {expected_memory_types!r}, memory has {actual_types!r}")
+
     if mismatches:
         raise ValueError(
-            f"Reused memory {mem_id} model configuration does not match requested parameters: "
+            f"Reused memory {mem_id} configuration does not match requested ingest parameters: "
             + "; ".join(mismatches)
         )
     return {
@@ -577,6 +696,8 @@ def validate_reused_memory_config(
         "rerank_id": str(actual_cfg.get("rerank_id") or ""),
         "decision_id": str(actual_cfg.get("decision_id") or ""),
         "system_prompt": str(actual_cfg.get("system_prompt") or "").strip(),
+        "temperature": actual_cfg.get("temperature"),
+        "memory_type": list(actual_cfg.get("memory_type") or []),
     }
 
 
@@ -590,7 +711,10 @@ def submit_memory_ingestion(
     rerank_id: str | None,
     decision_id: str | None,
     system_prompt: str,
+    memory_types: list[str] | None = None,
     batch_chars: int = 0,
+    temperature: float = 0.1,
+    ingest_fingerprint: str = "",
     store: RunCheckpointStore | None = None,
 ) -> tuple[str, int]:
     """Create memory (if not checkpointed) and submit session batches without waiting for extraction."""
@@ -598,7 +722,42 @@ def submit_memory_ingestion(
     batches, _ = prepare_session_batches(conv, batch_chars=batch_chars)
     saved = store.get("ingest", cid) if store else None
 
-    if saved and saved.get("memory_id"):
+    if saved:
+        saved_fingerprint = str(saved.get("fingerprint") or "")
+        if not saved_fingerprint:
+            raise ValueError(
+                f"Checkpoint ingest entry for conversation {cid} has no fingerprint; "
+                "it cannot be silently reused. Start a new --output directory."
+            )
+        if ingest_fingerprint and saved_fingerprint != ingest_fingerprint:
+            raise ValueError(
+                f"Ingest configuration, dataset, or server version changed since checkpoint for conversation {cid}; "
+                "refusing to reuse its memory. Restore the original settings or start a new --output directory."
+            )
+        in_flight = saved.get("in_flight")
+        if isinstance(in_flight, list):
+            raise ValueError(
+                f"Previous /messages write for conversation {cid} batch {in_flight!r} did not confirm; "
+                f"its outcome is unknown. Verify memory {saved.get('memory_id')} before resuming "
+                "or start a new --output directory. Do not blindly resend."
+            )
+        if in_flight == "create":
+            raise ValueError(
+                f"Previous POST /memories for conversation {cid} did not confirm; its outcome is unknown. "
+                "Check the RAGFlow server for a created memory before resuming or start a new --output directory. "
+                "Do not blindly resend."
+            )
+        if in_flight == "configure":
+            raise ValueError(
+                f"Previous PUT /memories/{saved.get('memory_id')} for conversation {cid} did not confirm; "
+                "its outcome is unknown. Verify that memory's configuration before resuming "
+                "or start a new --output directory. Do not blindly resend."
+            )
+        if not saved.get("memory_id"):
+            raise ValueError(
+                f"Checkpoint ingest entry for conversation {cid} has no memory id; "
+                "it cannot be silently reused. Start a new --output directory."
+            )
         if int(saved.get("expected_batches") or 0) != len(batches):
             raise ValueError(
                 f"Checkpoint for conversation {cid} expects {saved.get('expected_batches')} batch(es), "
@@ -613,7 +772,7 @@ def submit_memory_ingestion(
         description = f"BEAM conversation {cid}: " + " — ".join(parts) if parts else f"BEAM conversation {cid}"
         payload: dict[str, Any] = {
             "name": f"BEAM-{run_slug}-c{cid}-facts",
-            "memory_type": ["memory_facts"],
+            "memory_type": list(memory_types or ["memory_facts"]),
             "llm_id": llm_id,
             "embd_id": embd_id,
         }
@@ -622,30 +781,101 @@ def submit_memory_ingestion(
         if rerank_id:
             payload["rerank_id"] = rerank_id
 
-        created = client.post("/memories", json_body=payload)
+        if store:
+            store.put(
+                "ingest",
+                cid,
+                {
+                    "expected_batches": len(batches),
+                    "fingerprint": ingest_fingerprint,
+                    "in_flight": "create",
+                },
+                fingerprint=ingest_fingerprint,
+            )
+        try:
+            created = client.post("/memories", json_body=payload)
+        except Exception as exc:
+            raise RuntimeError(
+                f"POST /memories outcome unknown for conversation {cid}; check the RAGFlow server "
+                f"before resuming or start a new --output directory: {exc}"
+            ) from exc
         mem_id = str(created["id"])
-        client.put(f"/memories/{mem_id}", json_body={"description": description, "system_prompt": system_prompt})
+        if store:
+            store.put(
+                "ingest",
+                cid,
+                {
+                    "memory_id": mem_id,
+                    "expected_batches": len(batches),
+                    "accepted_batches": [],
+                    "complete": False,
+                    "fingerprint": ingest_fingerprint,
+                    "in_flight": "configure",
+                },
+                fingerprint=ingest_fingerprint,
+            )
+        try:
+            client.put(
+                f"/memories/{mem_id}",
+                json_body={
+                    "description": description,
+                    "system_prompt": system_prompt,
+                    "temperature": temperature,
+                },
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"PUT /memories/{mem_id} outcome unknown while configuring the new memory; "
+                f"check the server state before resuming: {exc}"
+            ) from exc
         accepted = set()
         if store:
             store.put(
                 "ingest",
                 cid,
-                {"memory_id": mem_id, "expected_batches": len(batches), "accepted_batches": [], "complete": False},
+                {
+                    "memory_id": mem_id,
+                    "expected_batches": len(batches),
+                    "accepted_batches": [],
+                    "complete": False,
+                    "fingerprint": ingest_fingerprint,
+                },
+                fingerprint=ingest_fingerprint,
             )
 
     for sid, batch_idx, messages in batches:
         if (sid, batch_idx) in accepted:
             continue
-        client.post(
-            "/messages",
-            json_body={
-                "memory_id": [mem_id],
-                "agent_id": f"beam-{run_slug}-c{cid}",
-                "user_id": f"beam-{run_slug}-user-{cid}",
-                "session_id": f"beam-{run_slug}-c{cid}-s{sid}",
-                "messages": messages,
-            },
-        )
+        base_state = {
+            "memory_id": mem_id,
+            "expected_batches": len(batches),
+            "accepted_batches": sorted([list(x) for x in accepted]),
+            "complete": False,
+            "fingerprint": ingest_fingerprint,
+        }
+        if store:
+            store.put(
+                "ingest",
+                cid,
+                {**base_state, "in_flight": [sid, batch_idx]},
+                fingerprint=ingest_fingerprint,
+            )
+        try:
+            client.post(
+                "/messages",
+                json_body={
+                    "memory_id": [mem_id],
+                    "agent_id": f"beam-{run_slug}-c{cid}",
+                    "user_id": f"beam-{run_slug}-user-{cid}",
+                    "session_id": f"beam-{run_slug}-c{cid}-s{sid}",
+                    "messages": messages,
+                },
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"POST /messages outcome unknown for memory {mem_id} conversation {cid} "
+                f"batch [{sid}, {batch_idx}]; stop and verify that memory before resuming: {exc}"
+            ) from exc
         accepted.add((sid, batch_idx))
         if store:
             store.put(
@@ -654,54 +884,76 @@ def submit_memory_ingestion(
                 {
                     "memory_id": mem_id,
                     "expected_batches": len(batches),
-                    "accepted_batches": sorted(list(x) for x in accepted),
+                    "accepted_batches": sorted([list(x) for x in accepted]),
                     "complete": len(accepted) == len(batches),
+                    "fingerprint": ingest_fingerprint,
                 },
+                fingerprint=ingest_fingerprint,
             )
 
     return mem_id, len(batches)
 
 
 def _check_memory_ready_once(client: Any, memory_id: str, expected_batches: int | None) -> dict[str, Any] | None:
-    """Return ready state dict if extraction and consolidation succeeded cleanly, else None."""
-    page_size = max(100, expected_batches) if expected_batches is not None else 100
-    state = client.get(f"/memories/{memory_id}", params={"page": 1, "page_size": page_size})
-    messages = state["messages"]
-    total_count = int(messages["total_count"])
-    rows = messages["message_list"]
-    if total_count > len(rows):
-        state = client.get(f"/memories/{memory_id}", params={"page": 1, "page_size": total_count})
-        messages = state["messages"]
-        total_count = int(messages["total_count"])
-        rows = messages["message_list"]
-    tasks = [r.get("task") or {} for r in rows]
-    failed = [t for t in tasks if float(t.get("progress", 0)) < 0]
-    if failed:
-        raise RuntimeError(f"Memory {memory_id} extraction failed: {failed[0].get('progress_msg')}")
-    complete = sum(float(t.get("progress", 0)) >= 1 for t in tasks)
-    outstanding = int(state["tasks"]["outstanding"])
-    consol = client.get(f"/memories/{memory_id}/consolidation")
-    cons_status = str(consol.get("status") or "").lower()
-    failed_rows = int(consol.get("failed_rows") or 0)
+    """Return ready state dict using GET /memories/{id}/status, or None while tasks remain."""
+    status = client.get_with_retry(f"/memories/{memory_id}/status")
+    if not isinstance(status, dict):
+        raise RuntimeError(f"Memory {memory_id} status response is missing")
+    if status.get("memory_id") != memory_id:
+        raise RuntimeError(
+            f"Memory {memory_id} status response returned memory_id={status.get('memory_id')!r}"
+        )
+    if "settled" not in status or not isinstance(status["settled"], bool):
+        raise RuntimeError(f"Memory {memory_id} status response is missing boolean settled")
+    tasks = status.get("tasks")
+    if not isinstance(tasks, dict) or "outstanding" not in tasks:
+        raise RuntimeError(f"Memory {memory_id} status response is missing tasks.outstanding")
+    outstanding = tasks["outstanding"]
+    if not isinstance(outstanding, int) or isinstance(outstanding, bool) or outstanding < 0:
+        raise RuntimeError(f"Memory {memory_id} status response has invalid tasks.outstanding={outstanding!r}")
+    consol = status.get("consolidation")
+    if not isinstance(consol, dict) or "status" not in consol:
+        raise RuntimeError(f"Memory {memory_id} status response is missing consolidation.status")
+    if "failed_rows" not in consol:
+        raise RuntimeError(f"Memory {memory_id} status response is missing consolidation.failed_rows")
+    failed_rows = consol["failed_rows"]
+    if not isinstance(failed_rows, int) or isinstance(failed_rows, bool) or failed_rows < 0:
+        raise RuntimeError(f"Memory {memory_id} status response has invalid consolidation.failed_rows={failed_rows!r}")
 
-    target_batches = expected_batches if expected_batches is not None else total_count
-    batches_ready = (
-        total_count > 0
-        and total_count == target_batches
-        and complete == target_batches
-        and outstanding == 0
-    )
-    if batches_ready:
-        if cons_status == "failed":
-            raise RuntimeError(f"Memory {memory_id} consolidation failed: {consol.get('last_error')}")
-        if cons_status not in {"pending", "running"}:
-            if failed_rows > 0:
-                raise RuntimeError(
-                    f"Memory {memory_id} consolidation finished with failed_rows={failed_rows}: "
-                    f"{consol.get('last_error')}"
-                )
-            return {"state": state, "consolidation": consol}
-    return None
+    cons_status = str(consol.get("status") or "").lower()
+    if cons_status in {"failed", "exhausted"}:
+        raise RuntimeError(
+            f"Memory {memory_id} consolidation {cons_status}: {consol.get('last_error') or ''}".strip()
+        )
+    if cons_status not in {"idle", "pending", "running", "waiting"}:
+        raise RuntimeError(f"Memory {memory_id} returned unknown consolidation status {cons_status!r}")
+    if failed_rows > 0:
+        raise RuntimeError(
+            f"Memory {memory_id} consolidation finished with failed_rows={failed_rows}: "
+            f"{consol.get('last_error') or ''}".strip()
+        )
+
+    if not status["settled"] or outstanding > 0 or cons_status != "idle":
+        return None
+
+    if expected_batches is not None:
+        page_size = max(100, expected_batches)
+        state = client.get_with_retry(f"/memories/{memory_id}", params={"page": 1, "page_size": page_size})
+        if not isinstance(state, dict):
+            raise RuntimeError(f"Memory {memory_id} detail response is missing")
+        messages = state.get("messages")
+        if not isinstance(messages, dict) or "total_count" not in messages:
+            raise RuntimeError(f"Memory {memory_id} detail response is missing messages.total_count")
+        total_count = messages["total_count"]
+        if not isinstance(total_count, int) or isinstance(total_count, bool):
+            raise RuntimeError(f"Memory {memory_id} detail returned invalid total_count={total_count!r}")
+        if total_count != expected_batches:
+            raise RuntimeError(
+                f"Memory {memory_id} settled with messages.total_count={total_count}, "
+                f"expected {expected_batches} submitted batch(es)"
+            )
+        return {"status": status, "state": state, "consolidation": consol}
+    return {"status": status, "consolidation": consol}
 
 
 def await_memory_ready(
@@ -879,6 +1131,35 @@ def _resolve_reuse_map(
     )
 
 
+def build_retrieve_request_body(
+    *,
+    query: str,
+    query_date: str,
+    top_n: int,
+    raw_agent_chars: int | None = 0,
+    similarity_threshold: float | None = None,
+    keywords_similarity_weight: float | None = None,
+    types: list[str] | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the exact POST /memories/{id}/retrieve JSON body from resolved config."""
+    body: dict[str, Any] = {"query": query}
+    if query_date:
+        body["query_date"] = query_date
+    body["limit"] = top_n
+    if raw_agent_chars is not None:
+        body["raw_agent_chars"] = raw_agent_chars
+    if similarity_threshold is not None:
+        body["similarity_threshold"] = similarity_threshold
+    if keywords_similarity_weight is not None:
+        body["keywords_similarity_weight"] = keywords_similarity_weight
+    if types:
+        body["types"] = list(types)
+    if overrides is not None:
+        body["overrides"] = dict(overrides)
+    return body
+
+
 def run_beam_benchmark(
     *,
     output_dir: Path,
@@ -891,7 +1172,11 @@ def run_beam_benchmark(
     judge_base_url: str,
     judge_api_key: str,
     judge_model: str,
-    profile_ref: str = "profiles/ragflow/memory/beam-100k-facts.yaml",
+    profile_ref: str = "profiles/ragflow/memory/beam-100k-retrieve-m3-v1.yaml",
+    profile_ingest_models: dict[str, str | None] | None = None,
+    profile_memory_types: list[str] | None = None,
+    profile_rerank_model: str | None = None,
+    profile_decision_model: str | None = None,
     ragflow_commit: str | None = None,
     source_path: Path | None = None,
     prompt_path: str = "prompts/memory/beam/facts-answer-v1.txt",
@@ -904,13 +1189,17 @@ def run_beam_benchmark(
     max_conversations: int | None = None,
     categories: list[str] | None = None,
     limit: int | None = None,
+    retrieve_endpoint: str = "POST /api/v1/memories/{id}/retrieve",
+    retrieve_overrides: dict[str, Any] | None = None,
+    retrieve_types: list[str] | None = None,
     top_n: int = 60,
     max_tokens: int = 0,
     raw_agent_chars: int = 0,
     similarity_threshold: float | None = None,
     keywords_similarity_weight: float | None = None,
-    extra_query_params: dict[str, Any] | None = None,
     batch_chars: int = 0,
+    ingest_temperature: float = 0.1,
+    server_requirements: dict[str, bool] | None = None,
     answer_temperature: float = 0.0,
     answer_stream: bool = True,
     answer_max_tokens: int | None = None,
@@ -934,7 +1223,28 @@ def run_beam_benchmark(
     _client: Any = None,
 ) -> Path:
     """Execute end-to-end BEAM-100K Facts benchmark with staged SQLite resume checkpoints."""
+    from .config import (
+        INGEST_EXTRACTION_TEMPERATURE,
+        REQUIRED_INGEST_SERVER_REQUIREMENTS,
+        RETRIEVE_ENDPOINT,
+        validate_retrieve_overrides,
+        validate_retrieve_types,
+        validate_server_requirements,
+    )
+
     root = root or repo_root()
+    if retrieve_endpoint != RETRIEVE_ENDPOINT:
+        raise ValueError(f"retrieve_endpoint must be {RETRIEVE_ENDPOINT!r}")
+    overrides = validate_retrieve_overrides(retrieve_overrides) if retrieve_overrides is not None else None
+    types = validate_retrieve_types(retrieve_types) if retrieve_types is not None else None
+    requirements_raw = (
+        dict(REQUIRED_INGEST_SERVER_REQUIREMENTS) if server_requirements is None else server_requirements
+    )
+    requirements = validate_server_requirements(requirements_raw)
+    if abs(float(ingest_temperature) - INGEST_EXTRACTION_TEMPERATURE) > 1e-12:
+        raise ValueError(f"ingest_temperature must be {INGEST_EXTRACTION_TEMPERATURE}")
+    expected_memory_types = list(profile_memory_types or ["memory_facts"])
+
     prompt_file = root / prompt_path
     if not prompt_file.is_file():
         raise FileNotFoundError(f"Answer prompt file not found: {prompt_file}")
@@ -958,7 +1268,22 @@ def run_beam_benchmark(
         )
 
     client = _client or RAGFlowClient(ragflow_base_url, ragflow_api_key, timeout_s=ragflow_timeout_s)
-    rf_version = str((client.get("/system/version") or {}).get("version") or "")
+    rf_version = str((client.get_with_retry("/system/version") or {}).get("version") or "")
+    ingest_fingerprint = _fingerprint(
+        {
+            "source_sha256": source_sha,
+            "server_version": rf_version,
+            "memory_types": expected_memory_types,
+            "llm_id": llm_id or "",
+            "embd_id": embd_id or "",
+            "rerank_id": rerank_id or "",
+            "decision_id": decision_id or "",
+            "memory_system_prompt": memory_system_prompt,
+            "batch_chars": batch_chars,
+            "temperature": float(ingest_temperature),
+            "server_requirements": requirements,
+        }
+    )
 
     if not skip_preflight:
         seen_preflight: set[tuple[str, str, str]] = set()
@@ -1018,7 +1343,7 @@ def run_beam_benchmark(
             query_dates[cid] = last_beam_query_date(conv)
             if reuse_map is not None:
                 mem_id = reuse_map[cid]
-                actual_cfg = client.get(f"/memories/{mem_id}/config") or {}
+                actual_cfg = client.get_with_retry(f"/memories/{mem_id}/config") or {}
                 validated = validate_reused_memory_config(
                     mem_id,
                     actual_cfg,
@@ -1026,6 +1351,12 @@ def run_beam_benchmark(
                     embd_id=embd_id,
                     rerank_id=rerank_id,
                     decision_id=decision_id,
+                    expected_ingest_models=profile_ingest_models,
+                    expected_rerank_model=profile_rerank_model,
+                    expected_decision_model=profile_decision_model,
+                    expected_memory_types=expected_memory_types,
+                    expected_system_prompt=memory_system_prompt,
+                    expected_temperature=ingest_temperature,
                 )
                 bound = {k: validated[k] for k in ("llm_id", "embd_id", "rerank_id", "decision_id")}
                 if reused_baseline_models is None:
@@ -1036,7 +1367,8 @@ def run_beam_benchmark(
                         f"Reused memory {mem_id} has inconsistent model bindings {bound} "
                         f"compared to earlier reused memory {reused_baseline_models}"
                     )
-                wait_targets.append((mem_id, None))
+                expected_reused_batches = len(prepare_session_batches(conv, batch_chars=batch_chars)[0])
+                wait_targets.append((mem_id, expected_reused_batches))
                 memory_map[cid] = {
                     "id": mem_id,
                     "system_prompt": validated["system_prompt"] or memory_system_prompt,
@@ -1052,6 +1384,9 @@ def run_beam_benchmark(
                     decision_id=decision_id,
                     system_prompt=memory_system_prompt,
                     batch_chars=batch_chars,
+                    temperature=ingest_temperature,
+                    memory_types=expected_memory_types,
+                    ingest_fingerprint=ingest_fingerprint,
                     store=store,
                 )
                 wait_targets.append((mem_id, n_batches))
@@ -1061,18 +1396,25 @@ def run_beam_benchmark(
         await_all_memories_ready(client, wait_targets, wait_timeout=wait_timeout_s, poll_interval=poll_interval_s)
 
         # Stage fingerprints prevent reusing stale caches when parameters change across resumes
+        tok_counter = active_token_counter()
         retrieval_fp_base = {
+            "endpoint": retrieve_endpoint,
+            "server_version": rf_version,
             "top_n": top_n,
             "max_tokens": max_tokens,
             "raw_agent_chars": raw_agent_chars,
             "similarity_threshold": similarity_threshold,
             "keywords_similarity_weight": keywords_similarity_weight,
-            "extra_query_params": extra_query_params or {},
+            "types": types,
+            "overrides": overrides,
+            "token_counter": tok_counter,
         }
         answer_fp_base = {
             "prompt_sha256": p_sha,
+            "append_memory_system_prompt": True,
             "model": answer_model,
             "temperature": answer_temperature,
+            "stream": answer_stream,
             "max_tokens": answer_max_tokens,
             "thinking": answer_thinking,
             "reasoning_effort": answer_reasoning_effort,
@@ -1080,6 +1422,7 @@ def run_beam_benchmark(
         }
         judge_fp_base = {
             "amb_commit": AMB_PINNED_COMMIT,
+            "algorithm": "amb_beam_rubric_v1",
             "model": judge_model,
             "temperature": judge_temperature,
             "max_tokens": judge_max_tokens,
@@ -1096,23 +1439,44 @@ def run_beam_benchmark(
             mem = memory_map[cid]
             qdate = query_dates[cid]
 
-            # Stage 1: Recall (/facts)
-            ret_fp = _fingerprint({**retrieval_fp_base, "memory_id": mem["id"], "query_date": qdate})
+            # Stage 1: Unified Retrieve (read-only POST /memories/{id}/retrieve)
+            retrieve_body = build_retrieve_request_body(
+                query=q["query"],
+                query_date=qdate,
+                top_n=top_n,
+                raw_agent_chars=raw_agent_chars,
+                similarity_threshold=similarity_threshold,
+                keywords_similarity_weight=keywords_similarity_weight,
+                types=types,
+                overrides=overrides,
+            )
+            ret_fp = _fingerprint(
+                {
+                    **retrieval_fp_base,
+                    "memory_id": mem["id"],
+                    "query_id": qid,
+                    "query": q["query"],
+                    "query_date": qdate,
+                    "body": retrieve_body,
+                }
+            )
             ret_cached = store.get("retrieval", qid, fingerprint=ret_fp)
             if ret_cached is None:
-                params: dict[str, Any] = {"query": q["query"], "limit": top_n, "raw_agent_chars": raw_agent_chars}
-                if qdate:
-                    params["query_date"] = qdate
-                if similarity_threshold is not None:
-                    params["similarity_threshold"] = similarity_threshold
-                if keywords_similarity_weight is not None:
-                    params["keywords_similarity_weight"] = keywords_similarity_weight
-                if extra_query_params:
-                    params.update({k: v for k, v in extra_query_params.items() if v is not None and v != ""})
                 try:
                     t0 = time.monotonic()
-                    rows = client.get_with_retry(f"/memories/{mem['id']}/facts", params=params) or []
+                    response = client.post_with_retry(
+                        f"/memories/{mem['id']}/retrieve",
+                        json_body=retrieve_body,
+                    )
                     retrieve_ms = round((time.monotonic() - t0) * 1000.0, 3)
+                    if response is None:
+                        rows = []
+                    elif isinstance(response, list):
+                        rows = response
+                    else:
+                        raise RuntimeError(
+                            f"Retrieve response must be a list or null, got {type(response).__name__}"
+                        )
                 except Exception as exc:
                     record = {
                         **q,
@@ -1172,14 +1536,27 @@ def run_beam_benchmark(
                 }
 
             # Stage 2: Answer generation
+            full_system = prompt_text
+            if mem["system_prompt"]:
+                full_system += "\n\nWhat this memory is for:\n" + mem["system_prompt"]
+            user_msg = f"Question date: {qdate}\n\nMemory rows:\n{context}\n\nQuestion: {q['query']}"
             ctx_hash = hashlib.sha256(context.encode("utf-8")).hexdigest()
-            ans_fp = _fingerprint({**answer_fp_base, "context_sha256": ctx_hash, "system_prompt": mem["system_prompt"]})
+            system_hash = hashlib.sha256(full_system.encode("utf-8")).hexdigest()
+            user_hash = hashlib.sha256(user_msg.encode("utf-8")).hexdigest()
+            ans_fp = _fingerprint(
+                {
+                    **answer_fp_base,
+                    "retrieval_fingerprint": ret_fp,
+                    "memory_id": mem["id"],
+                    "context_sha256": ctx_hash,
+                    "system_prompt_hash": system_hash,
+                    "user_prompt_hash": user_hash,
+                    "query": q["query"],
+                    "query_date": qdate,
+                }
+            )
             ans_cached = store.get("answer", qid, fingerprint=ans_fp)
             if ans_cached is None:
-                full_system = prompt_text
-                if mem["system_prompt"]:
-                    full_system += "\n\nWhat this memory is for:\n" + mem["system_prompt"]
-                user_msg = f"Question date: {qdate}\n\nMemory rows:\n{context}\n\nQuestion: {q['query']}"
                 try:
                     answer_text, ans_snap, ans_usage_raw = call_answer_llm(
                         base_url=answer_base_url,
@@ -1226,7 +1603,17 @@ def run_beam_benchmark(
 
             # Stage 3: Rubric judging
             ans_hash = hashlib.sha256(answer_text.encode("utf-8")).hexdigest()
-            jdg_fp = _fingerprint({**judge_fp_base, "answer_sha256": ans_hash})
+            jdg_fp = _fingerprint(
+                {
+                    **judge_fp_base,
+                    "query_id": qid,
+                    "query": q["query"],
+                    "category": q["category"],
+                    "gold_answers": q["gold_answers"],
+                    "rubric": q["rubric"],
+                    "answer_sha256": ans_hash,
+                }
+            )
             jdg_cached = store.get("judgment", qid, fingerprint=jdg_fp)
             if jdg_cached is None:
                 try:
@@ -1321,7 +1708,6 @@ def run_beam_benchmark(
     canon_sha = canonical_questions_sha256(records)
     latencies = [float(r["retrieve_time_ms"]) for r in records]
     ctx_list = [float(r["context_tokens"]) for r in records]
-    tok_counter = active_token_counter()
 
     is_full = (
         max_conversations is None
@@ -1380,8 +1766,10 @@ def run_beam_benchmark(
                 "strategy": "full_session" if batch_chars <= 0 else f"batch_{batch_chars}",
                 "batch_chars": batch_chars,
                 "isolation": "one_memory_per_conversation",
-                "memory_types": ["memory_facts"],
+                "memory_types": expected_memory_types,
                 "system_prompt": memory_system_prompt,
+                "temperature": float(ingest_temperature),
+                "server_requirements": requirements,
                 "models": {
                     "extract": canonicalize_model(effective_ingest_models["llm_id"]),
                     "consolidate": canonicalize_model(effective_ingest_models["llm_id"]),
@@ -1389,17 +1777,18 @@ def run_beam_benchmark(
                 },
             },
             "retrieve": {
-                "endpoint": "GET /api/v1/memories/{id}/facts",
+                "endpoint": retrieve_endpoint,
                 "top_n": top_n,
-                "fusion": "rrf",
-                "similarity_threshold": 0.2 if similarity_threshold is None else similarity_threshold,
-                "keyword_weight": 0.7 if keywords_similarity_weight is None else keywords_similarity_weight,
+                "similarity_threshold": similarity_threshold,
+                "keyword_weight": keywords_similarity_weight,
                 "rerank_model": canonicalize_model(effective_ingest_models["rerank_id"]),
                 "decision_model": canonicalize_model(effective_ingest_models["decision_id"]),
                 "context_token_limit": None if max_tokens <= 0 else max_tokens,
-                "raw_agent_char_limit": None if raw_agent_chars <= 0 else raw_agent_chars,
+                "raw_agent_char_limit": raw_agent_chars,
                 "query_date_policy": "last_time_anchor_midnight",
                 "token_counter": tok_counter,
+                **({"overrides": overrides} if overrides is not None else {}),
+                **({"types": types} if types is not None else {}),
             },
             "answer": {
                 "prompt_path": prompt_path,
@@ -1416,6 +1805,8 @@ def run_beam_benchmark(
             },
             "judge": {
                 "evaluator": "amb",
+                "evaluator_repo": "https://github.com/hindsightai/agent-memory-benchmark",
+                "evaluator_commit": AMB_PINNED_COMMIT,
                 "algorithm": "amb_beam_rubric_v1",
                 "model": completion_model(judge_model, jdg_snaps),
                 "params": {

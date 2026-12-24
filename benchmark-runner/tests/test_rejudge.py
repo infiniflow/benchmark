@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ragflow_benchmark.metrics import write_questions_jsonl_gz
+from ragflow_benchmark.metrics import load_questions_jsonl_gz, write_questions_jsonl_gz
+from ragflow_benchmark.paths import repo_root
 from ragflow_benchmark.rejudge import (
     DEFAULT_JUDGE_MAX_TOKENS,
     TruncatedResponseError,
@@ -154,6 +155,37 @@ class RejudgeTest(unittest.TestCase):
             self.assertEqual(report["questions_failed"], 1)
             self.assertEqual(report["errors"][0]["query_id"], "1_abstention_1")
             self.assertEqual(report["rejudged_mean"], 1.0)
+
+    def test_rejudge_reads_archived_historical_run_without_modification(self) -> None:
+        run_dir = repo_root() / "results/memory/beam/100k/20261221-ragflow-facts-7505466f7"
+        archived_rows = load_questions_jsonl_gz(run_dir / "questions.jsonl.gz")
+        observed_row: dict[str, object] = {}
+
+        def fake_grade(row, **_kwargs):
+            observed_row.update(row)
+            return {
+                "score": 0.5,
+                "criteria": [{"score": 0.5, "reason": "partial"}],
+                "observed_models": ["historical-judge"],
+                "usage": {"calls": 1, "prompt_tokens": 1, "cached_tokens": 0, "completion_tokens": 1, "reasoning_tokens": 0},
+            }
+
+        with patch("ragflow_benchmark.rejudge.grade_beam_question", side_effect=fake_grade):
+            report = rejudge_run(
+                run_dir,
+                model="archived-judge-model",
+                base_url="https://example.invalid/v1",
+                api_key="dummy",
+                limit=1,
+            )
+
+        self.assertEqual(report["questions_planned"], 1)
+        self.assertEqual(report["questions_evaluated"], 1)
+        self.assertEqual(observed_row["query_id"], archived_rows[0]["query_id"])
+        self.assertEqual(observed_row["answer"], archived_rows[0]["answer"])
+        self.assertEqual(report["original_mean"], archived_rows[0]["score"])
+        self.assertEqual(report["rejudged_mean"], 0.5)
+        self.assertEqual(load_questions_jsonl_gz(run_dir / "questions.jsonl.gz"), archived_rows)
 
 
 if __name__ == "__main__":

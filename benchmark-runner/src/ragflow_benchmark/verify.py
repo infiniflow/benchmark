@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import jsonschema
 import yaml
 
+from .config import LEGACY_PROFILE_REF, load_profile, normalize_profile_config
 from .metrics import (
     canonical_questions_sha256,
     load_questions_jsonl_gz,
@@ -21,6 +23,23 @@ from .paths import repo_root, results_dir, runner_dir, schemas_dir
 from .sanitize import scan_repo
 
 TOL = 1e-12
+
+
+def _diff_values(expected: Any, actual: Any, prefix: str) -> list[str]:
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        differences: list[str] = []
+        for key in sorted(set(expected) | set(actual)):
+            path = f"{prefix}.{key}"
+            if key not in expected:
+                differences.append(f"{path}: unexpected in manifest")
+            elif key not in actual:
+                differences.append(f"{path}: missing in manifest")
+            else:
+                differences.extend(_diff_values(expected[key], actual[key], path))
+        return differences
+    if expected != actual:
+        return [f"{prefix}: expected {expected!r}, got {actual!r}"]
+    return []
 
 
 def _load_json(path: Path) -> Any:
@@ -99,12 +118,67 @@ def verify_run(run_dir: Path, root: Path | None = None) -> list[str]:
         return errors
     if not profile_path.is_file():
         errors.append(f"{rel_run}: profile_ref not found: {manifest['profile_ref']}")
+    elif manifest["profile_ref"] != LEGACY_PROFILE_REF:
+        try:
+            profile_data, _ = load_profile(manifest["profile_ref"], root)
+            normalized_profile = normalize_profile_config(profile_data)
+        except Exception as exc:
+            errors.append(f"{rel_run}: cannot normalize profile {manifest['profile_ref']}: {exc}")
+        else:
+            for top_key in ("system", "mode", "suite_ref"):
+                if normalized_profile.get(top_key) != manifest.get(top_key):
+                    errors.append(
+                        f"{rel_run}: manifest {top_key}={manifest.get(top_key)!r} does not match "
+                        f"profile {normalized_profile.get(top_key)!r}"
+                    )
+            manifest_pipeline = copy.deepcopy(manifest.get("pipeline") or {})
+            for role in ("answer", "judge"):
+                stage = manifest_pipeline.get(role)
+                model = stage.get("model") if isinstance(stage, dict) else None
+                if isinstance(model, dict):
+                    model.pop("model_snapshot", None)
+            expected_pipeline = {
+                key: normalized_profile[key]
+                for key in ("ingest", "retrieve", "answer", "judge")
+            }
+            differences = _diff_values(expected_pipeline, manifest_pipeline, "pipeline")
+            if differences:
+                errors.append(
+                    f"{rel_run}: manifest pipeline does not match normalized profile "
+                    f"{manifest['profile_ref']}: " + "; ".join(differences[:8])
+                )
+        if not manifest.get("questions_sha256"):
+            errors.append(f"{rel_run}: manifest is missing questions_sha256 archive integrity hash")
+    else:
+        try:
+            legacy_profile_data, _ = load_profile(manifest["profile_ref"], root)
+        except Exception as exc:
+            errors.append(f"{rel_run}: cannot load legacy profile {manifest['profile_ref']}: {exc}")
+        else:
+            legacy_endpoint = (
+                ((legacy_profile_data.get("pipeline") or {}).get("retrieve") or {}).get("endpoint")
+            )
+            manifest_endpoint = (
+                ((manifest.get("pipeline") or {}).get("retrieve") or {}).get("endpoint")
+            )
+            if manifest_endpoint != legacy_endpoint:
+                errors.append(
+                    f"{rel_run}: legacy profile_ref {manifest['profile_ref']!r} does not match "
+                    f"manifest retrieve endpoint {manifest_endpoint!r}"
+                )
 
     suite = _load_yaml(suite_path)
     split_spec = (suite.get("splits") or {}).get(manifest["split"])
     if not split_spec:
         errors.append(f"{rel_run}: split {manifest['split']!r} not defined in {manifest['suite_ref']}")
         return errors
+
+    if split_spec.get("source_dataset_sha256"):
+        if manifest["dataset_info"].get("source_dataset_sha256") != split_spec["source_dataset_sha256"]:
+            errors.append(
+                f"{rel_run}: source_dataset_sha256={manifest['dataset_info'].get('source_dataset_sha256')} "
+                f"does not match suite spec {split_spec['source_dataset_sha256']}"
+            )
 
     # Older manifests might only have a snapshot. If both are recorded,
     # a dated DeepSeek snapshot and the claimed release must agree.
@@ -115,10 +189,18 @@ def verify_run(run_dir: Path, root: Path | None = None) -> list[str]:
             continue
         version = model.get("model_version")
         snapshot = model.get("model_snapshot")
-        if version and isinstance(snapshot, str):
-            _, observed = model_parts(snapshot)
-            if observed and observed != version:
-                errors.append(f"{rel_run}: {role} model_version {version} conflicts with snapshot {snapshot}")
+        if isinstance(snapshot, str) and snapshot:
+            observed_name, observed_version = model_parts(snapshot)
+            expected_name, _ = model_parts(model.get("canonical_model"))
+            if expected_name and observed_name and observed_name != expected_name:
+                errors.append(
+                    f"{rel_run}: {role} model_snapshot {snapshot!r} conflicts with "
+                    f"canonical_model {model.get('canonical_model')!r}"
+                )
+            if version and observed_version and observed_version != version:
+                errors.append(
+                    f"{rel_run}: {role} model_version {version} conflicts with snapshot {snapshot}"
+                )
 
     # Prompt hash integrity
     answer_cfg = (manifest.get("pipeline") or {}).get("answer") or {}
@@ -215,6 +297,22 @@ def verify_run(run_dir: Path, root: Path | None = None) -> list[str]:
                             f"{rel_run}: category {cat} has {exp['count']} questions, expected "
                             f"{split_spec['expected_per_category']}"
                         )
+        if manifest.get("publish_to_leaderboard"):
+            if split_spec.get("categories") is not None:
+                expected_categories = {str(item) for item in split_spec["categories"]}
+                if set(recomputed["by_category"].keys()) != expected_categories:
+                    errors.append(
+                        f"{rel_run}: categories {sorted(recomputed['by_category'])} do not match suite spec "
+                        f"{sorted(expected_categories)}"
+                    )
+            if split_spec.get("conversation_ids") is not None:
+                expected_conversations = {str(item) for item in split_spec["conversation_ids"]}
+                actual_conversations = {str(row.get("conversation_id")) for row in rows}
+                if actual_conversations != expected_conversations:
+                    errors.append(
+                        f"{rel_run}: question conversation ids {sorted(actual_conversations)} do not match "
+                        f"suite spec {sorted(expected_conversations)}"
+                    )
 
     return errors
 
@@ -245,11 +343,31 @@ def verify_baselines(root: Path) -> list[str]:
         m = _load_json(run_path / "manifest.json")
         if m.get("run_id") != entry.get("run_id"):
             errors.append(f"results/baselines.json[{key}]: run_id mismatch with manifest")
+        expected_run_path = f"results/{m.get('track')}/{m.get('dataset')}/{m.get('split')}/{m.get('run_id')}"
+        if Path(entry["run_path"]).as_posix().rstrip("/") != expected_run_path:
+            errors.append(
+                f"results/baselines.json[{key}]: run_path {entry['run_path']!r} does not match "
+                f"manifest coordinates ({expected_run_path!r})"
+            )
         if m.get("status") != "complete" or not m.get("publish_to_leaderboard"):
             errors.append(f"results/baselines.json[{key}]: baseline must be complete and publish_to_leaderboard=true")
+        for field in ("system", "mode"):
+            if entry.get(field) is not None and entry[field] != m.get(field):
+                errors.append(f"results/baselines.json[{key}]: {field} mismatch with manifest")
         rf = m["code_baselines"]["ragflow"]
-        if entry.get("ragflow_commit") and rf["commit"] != entry["ragflow_commit"]:
-            errors.append(f"results/baselines.json[{key}]: ragflow_commit mismatch with manifest")
+        for entry_field, manifest_value in (
+            ("ragflow_commit", rf.get("commit")),
+            ("ragflow_version", rf.get("version")),
+            ("merged_pr", rf.get("merged_pr")),
+            ("main_merge_commit", rf.get("main_merge_commit")),
+        ):
+            if entry_field in entry and manifest_value != entry[entry_field]:
+                errors.append(
+                    f"results/baselines.json[{key}]: {entry_field} mismatch with manifest"
+                )
+        evaluator_field = "evaluator_commit"
+        if evaluator_field in entry and m["code_baselines"]["evaluator"]["commit"] != entry[evaluator_field]:
+            errors.append(f"results/baselines.json[{key}]: evaluator_commit mismatch with manifest")
     return errors
 
 

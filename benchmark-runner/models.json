@@ -13,19 +13,29 @@
       ],
       "notes": "OpenAI-compatible endpoint reports reasoning_tokens inside completion_tokens."
     },
+    "MiniMax-M3": {
+      "display_name": "MiniMax M3",
+      "provider": "MiniMax",
+      "role": "llm",
+      "open_weights": false,
+      "known_snapshots": [
+        "MiniMax-M3"
+      ],
+      "notes": "Reported model ID for the BEAM-100K MiniMax M3 run; used for extraction, consolidation, answering, and judging."
+    },
     "Alibaba/text-embedding-v4": {
       "display_name": "text-embedding-v4",
       "provider": "Alibaba",
       "role": "embedding",
       "open_weights": false,
-      "notes": "DashScope / Tongyi-Qianwen text-embedding-v4."
+      "notes": "DashScope / Tongyi-Qianwen text-embedding-v4 (RAGFlow binding: text-embedding-v4)."
     },
     "Qwen/Qwen3-Reranker": {
       "display_name": "Qwen3-Rerank",
       "provider": "Qwen",
       "role": "reranker",
       "open_weights": true,
-      "notes": "Cross-encoder reranker invoked by RAGFlow memory retrieval."
+      "notes": "Cross-encoder reranker invoked by RAGFlow memory retrieval (RAGFlow binding: qwen3-rerank)."
     },
     "google/gemini-3.1-pro-preview": {
       "display_name": "Gemini 3.1 Pro Preview",
